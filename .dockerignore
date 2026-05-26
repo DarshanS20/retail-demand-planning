@@ -1,0 +1,8 @@
+.git
+.DS_Store
+tmp/
+m5-forecasting-accuracy/
+__pycache__/
+*.pyc
+.venv/
+venv/

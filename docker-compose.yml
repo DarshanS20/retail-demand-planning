@@ -1,0 +1,125 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: demand-risk-postgres
+    environment:
+      POSTGRES_DB: demand_risk
+      POSTGRES_USER: demand_user
+      POSTGRES_PASSWORD: demand_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - demand_postgres_data:/var/lib/postgresql/data
+      - ./src/storage/create_tables.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demand_user -d demand_risk"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: docker/mlflow.Dockerfile
+    container_name: demand-risk-mlflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://demand_user:demand_pass@postgres:5432/demand_risk
+      MLFLOW_DEFAULT_ARTIFACT_ROOT: /mlflow/artifacts
+    ports:
+      - "5050:5000"
+    volumes:
+      - mlflow_artifacts:/mlflow/artifacts
+    command:
+      [
+        "mlflow",
+        "server",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "5000",
+        "--backend-store-uri",
+        "postgresql+psycopg2://demand_user:demand_pass@postgres:5432/demand_risk",
+        "--default-artifact-root",
+        "/mlflow/artifacts"
+      ]
+
+  ollama:
+    image: ollama/ollama
+    container_name: demand-risk-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    container_name: demand-risk-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_started
+      ollama:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://demand_user:demand_pass@postgres:5432/demand_risk
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: qwen2.5:3b
+      OLLAMA_ENABLED: "true"
+      LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2:-false}
+      LANGCHAIN_PROJECT: ${LANGCHAIN_PROJECT:-demand-risk-analyst}
+      LANGCHAIN_ENDPOINT: ${LANGCHAIN_ENDPOINT:-https://api.smith.langchain.com}
+      LANGCHAIN_API_KEY: ${LANGCHAIN_API_KEY:-}
+      PYTHONPATH: /app
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard.Dockerfile
+    container_name: demand-risk-dashboard
+    depends_on:
+      - api
+    environment:
+      API_BASE_URL: http://api:8000
+      PYTHONPATH: /app
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+
+  artifact_loader:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    container_name: demand-risk-artifact-loader
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://demand_user:demand_pass@postgres:5432/demand_risk
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      PYTHONPATH: /app
+    volumes:
+      - ./artifacts:/app/artifacts
+    command: ["python", "-m", "src.serving.load_artifacts"]
+    profiles:
+      - tools
+
+volumes:
+  demand_postgres_data:
+  mlflow_artifacts:
+  ollama_data:

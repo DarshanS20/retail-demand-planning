@@ -1,0 +1,13 @@
+m5-forecasting-accuracy
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+data/processed/
+/output/
+/tmp/
+/plots/
+/.pytest_cache/
+/artifacts/__results__files/
+/practise

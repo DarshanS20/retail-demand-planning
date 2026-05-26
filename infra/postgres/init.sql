@@ -1,0 +1,3 @@
+-- The Docker Compose database initializer mounts src/storage/create_tables.sql
+-- directly because the local dashboard and loader also use that schema path.
+-- Keep this file as the infrastructure pointer for the deployment layout.

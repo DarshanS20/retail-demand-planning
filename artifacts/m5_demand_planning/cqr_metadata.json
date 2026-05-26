@@ -1,0 +1,33 @@
+{
+  "version": "v1_store_level_nonshrinking_cqr_h4",
+  "source_artifact_dir": "/Users/darshan/Documents/Projects/retail-demand-planning/artifacts/m5_demand_planning",
+  "ignored_artifact_dirs": [
+    "artifacts/m5_demand_planningv1"
+  ],
+  "horizon_weeks": 4,
+  "alpha": 0.1,
+  "target_coverage": 0.9,
+  "cqr_grouping": "store_id",
+  "score_definition": "max(raw_q05 - target, target - raw_q95, 0)",
+  "conformal_quantile": "k = ceil((n + 1) * (1 - alpha)); kth smallest score capped at n",
+  "non_shrinking": true,
+  "raw_quantiles_unchanged": true,
+  "coverage_unit": "item-store-origin rows within each store, not aggregate store totals",
+  "deployed_object": "per-store LightGBM models + cqr_corrections_by_store.csv",
+  "input_files": [
+    "metadata.json",
+    "calibration_predictions.csv",
+    "test_predictions.csv",
+    "deployment_predictions.csv"
+  ],
+  "output_files": [
+    "cqr_corrections_by_store.csv",
+    "test_predictions_cqr.csv",
+    "deployment_predictions_cqr.csv",
+    "cqr_interval_summary.csv",
+    "cqr_store_summary.csv",
+    "raw_quantile_coverage_summary.csv",
+    "raw_quantile_coverage_by_store.csv",
+    "cqr_metadata.json"
+  ]
+}

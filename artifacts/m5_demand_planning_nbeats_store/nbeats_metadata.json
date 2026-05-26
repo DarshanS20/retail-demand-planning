@@ -1,0 +1,42 @@
+{
+  "version": "nbeats_store_level_quantile_h4_experiment",
+  "source_notebook": "exploration/05_nbeats_store_quantiles.ipynb",
+  "model_type": "one N-BEATSx multi-quantile neural forecast model per store",
+  "split_design": "contiguous_forecast_origin_train_calibration_test_deployment",
+  "train_weeks": "1-195",
+  "calibration_weeks": "196-247",
+  "test_weeks": "248-269",
+  "deployment_origin_week": 273,
+  "deployment_target_positions": "274-277",
+  "horizon_weeks": 4,
+  "neuralforecast_frequency": "W-SAT",
+  "quantiles_requested": [
+    0.5,
+    0.9,
+    0.95
+  ],
+  "multi_quantile_note": "N-BEATSx outputs multiple quantiles only when trained with a multi-quantile loss such as MQLoss.",
+  "cumulative_quantile_note": "Cumulative h=4 forecasts are approximated by summing per-step quantile forecasts; quantile of sum is not generally the sum of quantiles.",
+  "training_enabled_in_notebook": false,
+  "requires_optional_dependencies": [
+    "neuralforecast",
+    "torch"
+  ],
+  "future_exogenous_features": [
+    "sin_week",
+    "cos_week",
+    "sin_month",
+    "cos_month",
+    "year",
+    "is_event_week",
+    "is_pre_event_week",
+    "is_post_event_week",
+    "event_type_Cultural",
+    "event_type_National",
+    "event_type_Religious",
+    "event_type_Sporting"
+  ],
+  "outputs": [
+    "split_summary.csv"
+  ]
+}

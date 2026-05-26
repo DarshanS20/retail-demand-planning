@@ -1,0 +1,11 @@
+run_id: m5_store_lgb_dynamic_forecast_artifacts
+artifact_dir: artifacts/m5_demand_planning
+dashboard_dir: artifacts/m5_demand_planning/dashboard
+q95_artifact_dir: artifacts/q95/m5_demand_planning_cqr95
+horizon_weeks: 4
+forecast_origin_split_label: diagnostic_forecast_artifact_origins
+train_weeks: 1-195
+calibration_weeks: 196-247
+diagnostic_origin_weeks: 248-269
+deployment_origin_week: 273
+planner_value_policy: calibrated_upper_bound_exposure
