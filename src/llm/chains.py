@@ -20,10 +20,16 @@ class LangChainUnavailable(RuntimeError):
     pass
 
 
+# Context window requested from Ollama. Kept as a constant so the value the model
+# runs with and the value we report utilization against never drift apart.
+NUM_CTX = 8192
+
+
 def run_analyst_graph(payload: dict[str, object]) -> dict[str, Any]:
     context = build_chain_context(payload)
     scope: ContextScope = context["scope"]
     question = context["question"]
+    history = context["history"]
     session_id = context["session_id"]
 
     allowed, fallback, intent = preflight_guard(question)
@@ -34,7 +40,7 @@ def run_analyst_graph(payload: dict[str, object]) -> dict[str, Any]:
     if not in_scope:
         return _blocked_result(scope, scope_fallback or scope.forbidden_scope_message, intent, "out_of_scope_cross_scope")
 
-    model_name = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+    model_name = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
     ollama_url = os.getenv("OLLAMA_URL", "http://localhost:11434")
     _ensure_ollama_reachable(ollama_url, model_name)
 
@@ -57,11 +63,17 @@ def run_analyst_graph(payload: dict[str, object]) -> dict[str, Any]:
         )
 
     try:
-        llm = ChatOllama(model=model_name, base_url=ollama_url, temperature=0)
+        llm = ChatOllama(
+            model=model_name,
+            base_url=ollama_url,
+            temperature=0,
+            num_ctx=NUM_CTX,
+            keep_alive="30m",
+        )
         tools = list(scoped_langchain_tools(scope, on_call=record_tool_call).values())
         agent = _create_analyst_agent(llm, tools, scope)
         result = agent.invoke(
-            {"messages": [{"role": "user", "content": question}]},
+            {"messages": _conversation_messages(history, question)},
             config=runnable_config("demand-risk.agent", scope, intent),
         )
     except LangChainUnavailable:
@@ -69,13 +81,55 @@ def run_analyst_graph(payload: dict[str, object]) -> dict[str, Any]:
     except Exception as exc:
         raise LangChainUnavailable(f"LangChain agent failed: {exc}") from exc
 
+    _log_token_usage(result)
+
     answer = _structured_answer(result)
     used_tools = _dedupe(tool_call_names + _extract_used_tools(result, set(allowed_tool_names(scope))))
 
     ok, note = output_guard(answer.answer, scope)
     if not ok:
+        # First try to repair the answer in place instead of blocking outright.
+        # Most failures are wording slips (inventory/replenishment phrasing, an echoed
+        # store id) that the model can fix when told exactly what tripped the guard.
+        repaired_text = _repair_answer(llm, answer.answer, note, scope)
+        if repaired_text:
+            ok_repaired, note_repaired = output_guard(repaired_text, scope)
+            if ok_repaired:
+                answer = AnalystAnswer(
+                    answer=repaired_text,
+                    limitations=answer.limitations or standard_limitations(),
+                    numbers_used=answer.numbers_used,
+                    scope_references=answer.scope_references or [scope.scope_type],
+                )
+                return _result_payload(
+                    answer=answer,
+                    used_tools=used_tools,
+                    guardrail_status="passed",
+                    guardrail_notes=f"output_guard_repaired ({note})",
+                    intent=intent,
+                    scope=scope,
+                )
+            note = note_repaired or note
+
+        # Use the scope message only for actual scope violations.
+        # For other guard failures (inventory claims, unsupported wording, etc.)
+        # show a message that explains what went wrong without implying a scope issue.
+        _scope_violation_phrases = (
+            "outside active scope",
+            "portfolio-wide claim",
+            "broader claim",
+        )
+        is_scope_violation = note and any(p in note.lower() for p in _scope_violation_phrases)
+        if is_scope_violation:
+            fallback_text = scope.forbidden_scope_message
+        else:
+            fallback_text = (
+                "My response contained unsupported claims and was blocked. "
+                "Try rephrasing your question to focus on demand uncertainty, "
+                "coverage, or value exposure for the selected store and horizon."
+            )
         guarded = AnalystAnswer(
-            answer=scope.forbidden_scope_message,
+            answer=fallback_text,
             limitations=standard_limitations(),
             scope_references=[scope.scope_type],
         )
@@ -114,6 +168,84 @@ def _create_analyst_agent(llm: Any, tools: list[Any], scope: ContextScope) -> An
         ),
         system_prompt=_agent_system_prompt(scope),
     )
+
+
+def _log_token_usage(result: Any) -> None:
+    """Print per-turn context and generation usage so inference can be tuned.
+
+    Reports peak prompt tokens (how much of NUM_CTX the prompt + tools + history
+    consumed), total generated tokens, and generation speed across all LLM hops.
+    Never raises — diagnostics must not break a request.
+    """
+    try:
+        messages = result.get("messages", []) if isinstance(result, dict) else []
+        peak_prompt = 0
+        total_generated = 0
+        gen_duration_ns = 0
+        hops = 0
+        for message in messages:
+            meta = getattr(message, "response_metadata", None) or {}
+            usage = getattr(message, "usage_metadata", None) or {}
+            prompt_tokens = int(meta.get("prompt_eval_count") or usage.get("input_tokens") or 0)
+            gen_tokens = int(meta.get("eval_count") or usage.get("output_tokens") or 0)
+            if not prompt_tokens and not gen_tokens:
+                continue
+            hops += 1
+            peak_prompt = max(peak_prompt, prompt_tokens)
+            total_generated += gen_tokens
+            gen_duration_ns += int(meta.get("eval_duration") or 0)
+        if hops == 0:
+            return
+        pct = (peak_prompt / NUM_CTX * 100) if NUM_CTX else 0.0
+        tok_per_s = (total_generated / (gen_duration_ns / 1e9)) if gen_duration_ns else 0.0
+        print(
+            f"[llm usage] context {peak_prompt}/{NUM_CTX} tokens ({pct:.0f}%) | "
+            f"generated {total_generated} tokens at {tok_per_s:.1f} tok/s | {hops} LLM hop(s)",
+            flush=True,
+        )
+    except Exception:
+        pass
+
+
+def _repair_answer(llm: Any, answer_text: str, note: str | None, scope: ContextScope) -> str | None:
+    """Ask the model to rewrite a guard-blocked answer within the rules. One attempt."""
+    store = scope.store_id or "the selected store"
+    instruction = (
+        "A compliance check blocked your previous answer.\n"
+        f"Reason: {note or 'unsupported claim'}.\n\n"
+        "Rewrite the answer so it passes, following ALL of these rules:\n"
+        f"- Discuss only store {store}. Never name another store id or make portfolio-wide claims.\n"
+        "- Do not recommend reorder quantities, replenishment, restocking, replacements, or any inventory action.\n"
+        "- Do not claim revenue lift, profit, margin, or promotion ROI.\n"
+        "- Use review-action framing only: availability review, commercial review, targeted demand test, monitor, or deprioritize.\n"
+        "- Keep every factual number from the previous answer unchanged.\n"
+        "- Return ONLY the rewritten answer text, with no preamble.\n\n"
+        "Previous answer:\n"
+        f"{answer_text}"
+    )
+    try:
+        response = llm.invoke(instruction)
+    except Exception:
+        return None
+    text = getattr(response, "content", None)
+    if isinstance(text, list):
+        text = _message_text(text)
+    elif not isinstance(text, str):
+        text = str(response)
+    text = (text or "").strip()
+    return text or None
+
+
+def _conversation_messages(history: list[dict[str, str]], question: str) -> list[dict[str, str]]:
+    """Build the message list, prepending prior turns so follow-ups have context."""
+    messages: list[dict[str, str]] = []
+    for turn in history:
+        role = turn.get("role")
+        content = turn.get("content")
+        if role in {"user", "assistant"} and content:
+            messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": question})
+    return messages
 
 
 def _agent_system_prompt(scope: ContextScope) -> str:

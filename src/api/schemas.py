@@ -11,6 +11,7 @@ class AnalystQuery(BaseModel):
     question: str
     active_filters: dict[str, Any] = Field(default_factory=dict)
     session_id: str | None = None
+    history: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ExplainRowRequest(BaseModel):

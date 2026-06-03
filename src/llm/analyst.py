@@ -7,7 +7,7 @@ from src.llm.chains import run_analyst_graph
 
 
 def answer_query(payload: dict[str, object]) -> dict[str, object]:
-    model_name = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+    model_name = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
     result = run_analyst_graph(payload)
 
     scope = result["scope"]

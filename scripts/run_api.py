@@ -22,7 +22,7 @@ if __name__ == "__main__":
     env.setdefault("DATABASE_URL", "postgresql://demand_user:demand_pass@localhost:5432/demand_risk")
     env.setdefault("MLFLOW_TRACKING_URI", "http://localhost:5050")
     env.setdefault("OLLAMA_URL", "http://localhost:11434")
-    env.setdefault("OLLAMA_MODEL", "qwen2.5:3b")
+    env.setdefault("OLLAMA_MODEL", "qwen2.5:7b")
     env.setdefault("OLLAMA_ENABLED", "true")
 
     if args.ensure_db_loaded or args.force_db_load:

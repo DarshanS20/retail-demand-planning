@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-model="${OLLAMA_MODEL:-qwen2.5:3b}"
+model="${OLLAMA_MODEL:-qwen2.5:7b}"
 
 OLLAMA_HOST=0.0.0.0:11434 ollama serve &
 server_pid=$!

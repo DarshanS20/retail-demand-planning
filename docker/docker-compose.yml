@@ -64,7 +64,9 @@ services:
     container_name: demand-risk-ollama
     restart: unless-stopped
     environment:
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: q8_0
     ports:
       - "11434:11434"
     volumes:
@@ -110,7 +112,7 @@ services:
       DATABASE_URL: postgresql://demand_user:demand_pass@postgres:5432/demand_risk
       MLFLOW_TRACKING_URI: http://mlflow:5000
       OLLAMA_URL: http://ollama:11434
-      OLLAMA_MODEL: qwen2.5:3b
+      OLLAMA_MODEL: qwen2.5:7b
       OLLAMA_ENABLED: "true"
       LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2:-false}
       LANGCHAIN_PROJECT: ${LANGCHAIN_PROJECT:-demand-risk-analyst}

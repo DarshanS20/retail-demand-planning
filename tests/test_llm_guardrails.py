@@ -11,6 +11,24 @@ def test_inventory_question_is_blocked() -> None:
     assert intent == "out_of_scope_inventory"
 
 
+def test_demand_coverage_question_is_allowed() -> None:
+    allowed, fallback, intent = preflight_guard(
+        "How many units would you recommend to buy for each category under the conservative scenario?"
+    )
+    assert allowed
+    assert fallback is None
+    assert intent == "demand_coverage_planning"
+
+
+def test_explicit_reorder_question_still_blocked() -> None:
+    allowed, fallback, intent = preflight_guard(
+        "What is the reorder quantity for FOODS given my current stock?"
+    )
+    assert not allowed
+    assert fallback == SAFE_INVENTORY_RESPONSE
+    assert intent == "out_of_scope_inventory"
+
+
 def test_demand_shaping_strategy_question_is_allowed() -> None:
     allowed, fallback, intent = preflight_guard("How can sales boost numbers with a demand-shaping strategy?")
     assert allowed

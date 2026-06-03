@@ -11,7 +11,7 @@ The portfolio focus is not only model training. This repository demonstrates the
 - Applies store-level conformalized quantile regression (CQR) to improve 90% and 95% interval reliability.
 - Converts calibrated upside uncertainty into value exposure using the selling price available at the forecast origin.
 - Serves portfolio, store, category, and item-store views through a Streamlit dashboard and FastAPI API.
-- Runs a local `qwen2.5:3b` model through Ollama for page-aware planning explanations.
+- Runs a local `qwen2.5:7b` model through Ollama for page-aware planning explanations.
 - Logs model artifacts and lineage to MLflow and audit events to PostgreSQL.
 
 This is a demand-risk review tool, not an inventory optimizer. It does not recommend order quantities, estimate stockout probability, or make profit-and-loss claims.
@@ -94,7 +94,7 @@ This builds and starts the complete stack:
 | `ollama` | Local LLM runtime | [http://localhost:11434](http://localhost:11434) |
 | `artifact_loader` | One-time database bootstrap job | Runs automatically |
 
-On the first launch, Ollama downloads `qwen2.5:3b` into a persistent Docker volume and the artifact loader hydrates PostgreSQL. Later launches reuse the model volume and skip the database import when serving rows are already present.
+On the first launch, Ollama downloads `qwen2.5:7b` into a persistent Docker volume and the artifact loader hydrates PostgreSQL. Later launches reuse the model volume and skip the database import when serving rows are already present.
 
 Track startup progress:
 
@@ -119,7 +119,7 @@ Useful maintenance commands:
 
 ```bash
 make docker-reload                 # force-reload Postgres after regenerating artifacts
-make OLLAMA_MODEL=qwen2.5:3b docker-up
+make OLLAMA_MODEL=qwen2.5:7b docker-up
 ```
 
 ## Dashboard Experience

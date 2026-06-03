@@ -56,7 +56,7 @@ createdb demand_risk -O demand_user
 psql -d demand_risk -c "ALTER USER demand_user WITH PASSWORD 'demand_pass';"
 
 # Pull the LLM model
-ollama pull qwen2.5:3b
+ollama pull qwen2.5:7b
 ```
 
 The analyst code uses LangChain v1 primitives such as `langchain.agents.create_agent` and `ToolStrategy`. If local analyst requests fail with an import error for `create_agent`, the conda environment is still on an older LangChain release; rerun the `pip install` command above.
