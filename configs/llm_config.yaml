@@ -1,6 +1,5 @@
 provider: ollama
 default_model: qwen2.5:7b
-fallback_model: llama3.2:3b
 langchain:
   tracing_v2_env: LANGCHAIN_TRACING_V2
   project: demand-risk-analyst

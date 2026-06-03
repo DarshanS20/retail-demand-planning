@@ -105,15 +105,19 @@ export LANGCHAIN_API_KEY=your_langsmith_key
 
 ## 4. Docker Product Path
 
-Docker remains the shippable product path:
+Docker remains the shippable product path. Run it from the repo root:
 
 ```bash
-make docker-up
+docker compose up --build -d
 ```
 
 The first launch automatically pulls the configured Ollama model and loads the
-serving database when it is empty. Use `make docker-reload` after regenerating
-artifacts when you want to force a database refresh.
+serving database when it is empty. To force a database refresh after
+regenerating artifacts, run:
+
+```bash
+docker compose run --rm artifact_loader python scripts/bootstrap_local_db.py --force --with-mlflow
+```
 
 Open:
 
@@ -126,7 +130,7 @@ MLflow:    http://localhost:5050
 Stop:
 
 ```bash
-make docker-down
+docker compose down
 ```
 
 ## 5. Recommended Workflow

@@ -8,12 +8,12 @@ OLLAMA_FLASH_ATTENTION ?= 1
 OLLAMA_KV_CACHE_TYPE ?= q8_0
 DATABASE_URL ?= postgresql://demand_user:demand_pass@localhost:5432/demand_risk
 MLFLOW_TRACKING_URI ?= http://localhost:$(MLFLOW_PORT)
-COMPOSE ?= docker compose -f docker/docker-compose.yml
+COMPOSE ?= docker compose
 
 .PHONY: help local-ollama local-dashboard local-app local-api local-load local-test docker-up docker-build docker-reload docker-down docker-logs
 
 help:
-	@echo "Local, no Docker:"
+	@echo "Local development helpers (no Docker):"
 	@echo "  make local-ollama     Start Ollama with flash attention + q8_0 KV cache tuning"
 	@echo "  make local-dashboard  Run Streamlit directly from CSV artifacts (no API/LLM)"
 	@echo "  make local-app        Load local Postgres if needed, run FastAPI, then run Streamlit"
@@ -21,7 +21,7 @@ help:
 	@echo "  make local-load       Force reload local Postgres from artifacts"
 	@echo "  make local-test       Run tests"
 	@echo ""
-	@echo "Docker, shippable product:"
+	@echo "Docker convenience wrappers (equivalent to running 'docker compose ...' from repo root):"
 	@echo "  make docker-up      Build, initialize, and start the full stack"
 	@echo "  make docker-reload  Force-reload artifacts into Docker Postgres"
 	@echo "  make docker-down    Stop the stack"

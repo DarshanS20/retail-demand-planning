@@ -31,10 +31,10 @@ jobs:
         run: df -h
 
       - name: Validate CI Compose config
-        run: docker compose -f docker/docker-compose.ci.yml config --quiet
+        run: docker compose -f docker-compose.ci.yml config --quiet
 
       - name: Build and start CI stack
-        run: docker compose -f docker/docker-compose.ci.yml up --build -d
+        run: docker compose -f docker-compose.ci.yml up --build -d
 
       - name: Wait for API health
         run: |
@@ -44,8 +44,8 @@ jobs:
             fi
             sleep 5
           done
-          docker compose -f docker/docker-compose.ci.yml ps
-          docker compose -f docker/docker-compose.ci.yml logs api artifact_loader postgres
+          docker compose -f docker-compose.ci.yml ps
+          docker compose -f docker-compose.ci.yml logs api artifact_loader postgres
           exit 1
 
       - name: Check dashboard and MLflow
@@ -55,18 +55,18 @@ jobs:
 
       - name: Check loaded serving rows
         run: |
-          docker compose -f docker/docker-compose.ci.yml exec -T postgres \
+          docker compose -f docker-compose.ci.yml exec -T postgres \
             psql -U demand_user -d demand_risk \
             -c "SELECT (SELECT COUNT(*) FROM forecast_runs) AS forecast_runs, (SELECT COUNT(*) FROM forecasts) AS forecasts, (SELECT COUNT(*) FROM forecast_item_store) AS forecast_item_store;"
 
       - name: Show service status
         if: always()
-        run: docker compose -f docker/docker-compose.ci.yml ps
+        run: docker compose -f docker-compose.ci.yml ps
 
       - name: Show logs on failure
         if: failure()
-        run: docker compose -f docker/docker-compose.ci.yml logs --no-color
+        run: docker compose -f docker-compose.ci.yml logs --no-color
 
       - name: Tear down stack
         if: always()
-        run: docker compose -f docker/docker-compose.ci.yml down -v --remove-orphans
+        run: docker compose -f docker-compose.ci.yml down -v --remove-orphans

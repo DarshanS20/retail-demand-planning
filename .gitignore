@@ -21,3 +21,5 @@ data/processed/
 /artifacts/m5_demand_planningv1/
 /artifacts/results/
 /practise
+exploration/data.ipynb
+exploration/06_failure_analysis_by_segment.ipynb

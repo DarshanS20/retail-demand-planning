@@ -12,7 +12,7 @@ services:
       - "5432:5432"
     volumes:
       - demand_postgres_data:/var/lib/postgresql/data
-      - ../src/storage/create_tables.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./src/storage/create_tables.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U demand_user -d demand_risk"]
       interval: 10s
@@ -21,7 +21,7 @@ services:
 
   mlflow:
     build:
-      context: ..
+      context: .
       dockerfile: Dockerfile
       target: mlflow
     restart: unless-stopped
@@ -56,7 +56,7 @@ services:
 
   artifact_loader:
     build:
-      context: ..
+      context: .
       dockerfile: Dockerfile
       target: api
     depends_on:
@@ -66,12 +66,12 @@ services:
       DATABASE_URL: postgresql://demand_user:demand_pass@postgres:5432/demand_risk
       PYTHONPATH: /app
     volumes:
-      - ../artifacts:/app/artifacts:ro
+      - ./artifacts:/app/artifacts:ro
     command: ["python", "scripts/bootstrap_local_db.py"]
 
   api:
     build:
-      context: ..
+      context: .
       dockerfile: Dockerfile
       target: api
     restart: unless-stopped
@@ -86,7 +86,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ../artifacts:/app/artifacts:ro
+      - ./artifacts:/app/artifacts:ro
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/health"]
       interval: 10s
@@ -96,7 +96,7 @@ services:
 
   dashboard:
     build:
-      context: ..
+      context: .
       dockerfile: Dockerfile
       target: dashboard
     restart: unless-stopped
@@ -109,7 +109,7 @@ services:
     ports:
       - "8501:8501"
     volumes:
-      - ../artifacts:/app/artifacts:ro
+      - ./artifacts:/app/artifacts:ro
     command: ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
 
 volumes:

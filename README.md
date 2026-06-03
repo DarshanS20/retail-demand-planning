@@ -77,10 +77,10 @@ git lfs install
 git lfs pull
 ```
 
-Then start the stack:
+Then start the stack from the repo root:
 
 ```bash
-make docker-up
+docker compose up --build -d
 ```
 
 This builds and starts the complete stack:
@@ -99,27 +99,30 @@ On the first launch, Ollama downloads `qwen2.5:7b` into a persistent Docker volu
 Track startup progress:
 
 ```bash
-docker compose -f docker/docker-compose.yml ps
-make docker-logs
+docker compose ps
+docker compose logs -f api dashboard
 ```
 
 Stop the application:
 
 ```bash
-make docker-down
+docker compose down
 ```
 
 ### Docker Packaging Notes
 
-Docker Compose is the only supported product entry point because the application contains several cooperating services. The Compose file lives at [`docker/docker-compose.yml`](docker/docker-compose.yml). Do not run the root [`Dockerfile`](Dockerfile) directly with `docker build` / `docker run`; Compose uses that file only as a set of named build targets for `api`, `dashboard`, `mlflow`, and `ollama`.
+Docker Compose is the only supported product entry point because the application contains several cooperating services. The Compose file lives at the repo root in [`docker-compose.yml`](docker-compose.yml), so `docker compose up` works with no extra flags. Do not run the root [`Dockerfile`](Dockerfile) directly with `docker build` / `docker run`; Compose uses that file only as a set of named build targets for `api`, `dashboard`, `mlflow`, and `ollama`.
 
 Generated model artifacts remain mounted read-only from `./artifacts`. This avoids copying several gigabytes of immutable outputs into each application image and keeps rebuilds fast.
 
 Useful maintenance commands:
 
 ```bash
-make docker-reload                 # force-reload Postgres after regenerating artifacts
-make OLLAMA_MODEL=qwen2.5:7b docker-up
+# Force-reload Postgres after regenerating artifacts
+docker compose run --rm artifact_loader python scripts/bootstrap_local_db.py --force --with-mlflow
+
+# Override the LLM model (defaults to qwen2.5:7b)
+OLLAMA_MODEL=qwen2.5:7b docker compose up --build -d
 ```
 
 ## Dashboard Experience
@@ -197,10 +200,10 @@ make local-test
 Validate the Compose configuration:
 
 ```bash
-docker compose -f docker/docker-compose.yml config
+docker compose config
 ```
 
 GitHub Actions runs a Docker Compose smoke test with
-[`docker/docker-compose.ci.yml`](docker/docker-compose.ci.yml). That CI stack
+[`docker-compose.ci.yml`](docker-compose.ci.yml). That CI stack
 hydrates Git LFS artifacts, loads Postgres, starts MLflow, API, and dashboard,
 and skips the expensive Ollama model pull.
