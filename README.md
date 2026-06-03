@@ -1,6 +1,6 @@
 # Demand Risk Analyst
 
-An end-to-end probabilistic retail demand planning application built on the Walmart M5 dataset. The project turns calibrated four-week demand forecasts into a planner-facing review queue, exposes the results through a FastAPI serving layer, and adds a locally hosted LLM analyst with constrained retrieval tools.
+An end-to-end probabilistic retail demand planning forecasting application built on the Walmart M5 dataset. The project turns calibrated four-week demand forecasts into a planner-facing review queue, exposes the results through a FastAPI serving layer, and adds a locally hosted LLM analyst with constrained retrieval tools.
 
 The portfolio focus is not only model training. This repository demonstrates the full path from feature engineering and time-aware evaluation to uncertainty calibration, value-aware prioritization, artifact serving, observability, and containerized delivery.
 
@@ -11,27 +11,10 @@ The portfolio focus is not only model training. This repository demonstrates the
 - Applies store-level conformalized quantile regression (CQR) to improve 90% and 95% interval reliability.
 - Converts calibrated upside uncertainty into value exposure using the selling price available at the forecast origin.
 - Serves portfolio, store, category, and item-store views through a Streamlit dashboard and FastAPI API.
-- Runs a local `qwen2.5:3b` model through Ollama for page-aware planning explanations.
+- Runs a local `qwen2.5:7b` model through Ollama for page-aware planning explanations.
 - Logs model artifacts and lineage to MLflow and audit events to PostgreSQL.
 
 This is a demand-risk review tool, not an inventory optimizer. It does not recommend order quantities, estimate stockout probability, or make profit-and-loss claims.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    A["Walmart M5 data"] --> B["Feature engineering and time-based splits"]
-    B --> C["Store-level LightGBM quantile models"]
-    C --> D["90% and 95% store-level CQR calibration"]
-    D --> E["Dashboard-ready forecast artifacts"]
-    E --> F["PostgreSQL serving tables"]
-    C --> G["MLflow model lineage"]
-    H["Ollama: qwen2.5:3b"] --> I["Guardrailed LLM analyst"]
-    F --> J["FastAPI"]
-    J --> K["Streamlit planner dashboard"]
-    J --> I
-    I --> K
-```
 
 ## Model Design
 
@@ -40,8 +23,7 @@ flowchart LR
 | Forecast target | Cumulative demand over the next four weekly periods |
 | Forecast grain | Item-store origin rows |
 | Core models | `10 stores x 1 horizon x 4 quantiles = 40` LightGBM quantile models |
-| Core quantiles | `q05`, `q50`, `q90`, `q95` |
-| 95% boundary models | `10 stores x 1 horizon x 2 quantiles = 20` additional `q025` and `q975` models |
+| Core quantiles | `q50`, `q90`, `q95` |
 | Train split | Forecast-origin Weeks `1-195` |
 | Calibration split | Forecast-origin Weeks `196-247` |
 | Holdout test split | Forecast-origin Weeks `248-269` |
@@ -69,7 +51,7 @@ CQR improves reliability by widening intervals selectively at store level. The r
 | Nominal 90% interval | 81.89% | 89.42% | 8.11 pp | 0.58 pp | 44.94 | 47.83 |
 | Nominal 95% interval | 88.13% | 94.53% | 6.87 pp | 0.47 pp | 57.52 | 61.64 |
 
-The 90% interval width increases by 6.45%; the 95% interval width increases by 7.18%. These figures are offline holdout metrics, not live production results. The source artifacts are committed in:
+The 90% interval width increases by 6.45%; the 95% interval width increases by 7.18%. The source artifacts are committed in:
 
 - [`artifacts/m5_demand_planning/benchmark_comparison.csv`](artifacts/m5_demand_planning/benchmark_comparison.csv)
 - [`artifacts/m5_demand_planning/cqr_interval_summary.csv`](artifacts/m5_demand_planning/cqr_interval_summary.csv)
@@ -127,7 +109,7 @@ Useful maintenance commands:
 ```bash
 make docker-reload                 # force-reload Postgres after regenerating artifacts
 make docker-llm                    # pull or refresh the configured Ollama model
-make OLLAMA_MODEL=qwen2.5:3b docker-up
+make OLLAMA_MODEL=qwen2.5:7b docker-up
 ```
 
 ## Dashboard Experience
