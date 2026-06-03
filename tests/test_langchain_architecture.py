@@ -4,16 +4,16 @@ from pathlib import Path
 
 from src.llm.context import build_chain_context
 from src.llm import chains
-from src.llm.fallbacks import is_valid_playbook_answer, render_playbook_answer
-from src.llm.output_schemas import ContextPlan, GuardrailResult, IntentResult
-from src.llm.prompts import build_prompt_templates
+from src.llm import tools as llm_tools
+from src.llm.output_schemas import AnalystAnswer
 from src.llm.scope import ContextScope
-from src.llm.tools import allowed_tool_names, default_tools_for_intent, filter_allowed_tools, scoped_langchain_tools, tool_catalog_for_scope
+from src.llm.tools import allowed_tool_names, scoped_langchain_tools
 
 
 def test_llm_folder_has_explicit_langchain_modules() -> None:
-    for module in ["answers.py", "chains.py", "context.py", "fallbacks.py", "output_schemas.py", "langsmith.py", "strategy.py", "tools.py"]:
+    for module in ["answers.py", "chains.py", "context.py", "output_schemas.py", "langsmith.py", "strategy.py", "tools.py"]:
         assert Path("src/llm", module).exists()
+    assert not Path("src/llm/fallbacks.py").exists()
     assert not Path("src/llm/ollama_client.py").exists()
     assert not Path("src/llm/explain_metrics.py").exists()
     assert not Path("src/llm/tool_registry.py").exists()
@@ -35,13 +35,12 @@ def test_chains_module_uses_required_langchain_primitives() -> None:
     assert "run_fallback_graph" not in source
 
 
-def test_prompt_templates_use_pydantic_parsers() -> None:
-    templates = build_prompt_templates()
-    assert {"intent", "context", "answer", "playbook_repair", "output_guard", "parsers"}.issubset(templates)
-    assert "scope_guard" not in templates
-    assert templates["parsers"]["intent"].pydantic_object is IntentResult
-    assert templates["parsers"]["context"].pydantic_object is ContextPlan
-    assert templates["parsers"]["output_guard"].pydantic_object is GuardrailResult
+def test_output_schema_only_exposes_agent_answer_contract() -> None:
+    assert AnalystAnswer(answer="ok").answer == "ok"
+    source = Path("src/llm/output_schemas.py").read_text()
+    assert "IntentResult" not in source
+    assert "ContextPlan" not in source
+    assert "GuardrailResult" not in source
 
 
 def test_prompt_names_playbook_and_product_hierarchy_plainly() -> None:
@@ -49,6 +48,9 @@ def test_prompt_names_playbook_and_product_hierarchy_plainly() -> None:
     assert "Call it \"the revenue exposure playbook\", not \"the retrieved playbook\"" in source
     assert "\"category\" means top-level product category only: FOODS, HOUSEHOLD, or HOBBIES" in source
     assert "FOODS_3_120-style IDs as items, not categories" in source
+    assert "get_planning_context_advice" in source
+    assert "actual-vs-expected history" in source
+    assert "calendar context" in source
 
 
 def test_context_builder_preserves_page_scope() -> None:
@@ -68,11 +70,13 @@ def test_scoped_tools_filter_to_allowed_scope() -> None:
     scope = ContextScope.from_payload({"page": "item_store_view", "active_filters": {"store_id": "CA_1", "item_id": "FOODS_1_001"}})
     assert "get_item_store_detail_scoped" in allowed_tool_names(scope)
     assert "get_revenue_exposure_playbook" in allowed_tool_names(scope)
+    assert "get_planning_context_advice" in allowed_tool_names(scope)
+    assert "get_contextual_demand_explanation" in allowed_tool_names(scope)
+    assert "get_calendar_event_context" not in allowed_tool_names(scope)
+    assert "get_calibration_summary" not in allowed_tool_names(scope)
+    assert "get_model_run_summary" not in allowed_tool_names(scope)
+    assert "get_item_store_model_lineage_scoped" not in allowed_tool_names(scope)
     assert "get_store_review_queue_scoped" not in allowed_tool_names(scope)
-    assert filter_allowed_tools(scope, ["get_store_review_queue_scoped", "get_revenue_exposure_playbook", "get_item_store_detail_scoped"]) == [
-        "get_revenue_exposure_playbook",
-        "get_item_store_detail_scoped"
-    ]
 
 
 def test_scoped_tools_are_langchain_structured_tools_with_context_hidden() -> None:
@@ -87,53 +91,103 @@ def test_scoped_tools_are_langchain_structured_tools_with_context_hidden() -> No
     assert "90% upper bound" in metric_tool.invoke({"metric_name": "upper_90_cqr"})["definition"]
 
 
-def test_tool_catalog_exposes_descriptions_and_args_for_planner() -> None:
-    scope = ContextScope.from_payload({"page": "store_view", "active_filters": {"store_id": "CA_2"}})
-    catalog = tool_catalog_for_scope(scope)
+def test_contextual_demand_payload_includes_calendar_context(monkeypatch) -> None:
+    captured = {}
 
-    review_tool = next(tool for tool in catalog if tool["name"] == "get_store_review_queue_scoped")
-    assert "description" in review_tool
-    assert review_tool["args"]["top_k"]["type"] == "integer"
+    def fake_calendar_context(run_id, forecast_origin_week=None, horizon_weeks=None, store_id=None):
+        captured.update(
+            {
+                "run_id": run_id,
+                "forecast_origin_week": forecast_origin_week,
+                "horizon_weeks": horizon_weeks,
+                "store_id": store_id,
+            }
+        )
+        return {"events": [{"event_name": "Thanksgiving"}], "snap_summary": {"CA": {"snap_days_in_target_period": 5}}}
 
-
-def test_revenue_exposure_playbook_defaults_to_playbook_tool_first() -> None:
-    scope = ContextScope.from_payload({"page": "store_view", "active_filters": {"store_id": "CA_2"}})
-    assert default_tools_for_intent(scope, "revenue_exposure_playbook") == ["get_revenue_exposure_playbook"]
-
-
-def test_playbook_answer_validation_allows_natural_grounded_answers() -> None:
-    retrieved = [
+    monkeypatch.setattr(llm_tools.repo, "get_calendar_event_context", fake_calendar_context)
+    monkeypatch.setattr(
+        llm_tools,
+        "get_store_summary",
+        lambda *_args: [{"store_id": "CA_1", "sum_q50_value_h4": 1000.0}],
+    )
+    monkeypatch.setattr(llm_tools, "get_category_summary", lambda *_args: [])
+    monkeypatch.setattr(llm_tools, "get_store_review_queue", lambda *_args: [])
+    scope = ContextScope.from_payload(
         {
-            "tool": "get_revenue_exposure_playbook",
-            "result": {
-                "scenarios": [
-                    {
-                        "scenario_name": "Growth",
-                        "category_actions": [
-                            {"category": "FOODS", "action_label": "commercial_review_candidate"},
-                            {"category": "HOUSEHOLD", "action_label": "availability_review"},
-                        ],
-                    }
-                ]
+            "page": "store_view",
+            "run_id": "run_1",
+            "active_filters": {"store_id": "CA_1", "forecast_origin_week": 11543, "horizon_weeks": 4},
+        }
+    )
+
+    result = llm_tools.scoped_tool_functions(scope)["get_contextual_demand_explanation"]()
+
+    assert captured == {
+        "run_id": "run_1",
+        "forecast_origin_week": 11543,
+        "horizon_weeks": 4,
+        "store_id": "CA_1",
+    }
+    assert result["calendar_context"]["events"][0]["event_name"] == "Thanksgiving"
+
+
+def test_planning_context_advice_combines_forecast_history_calendar_and_advice(monkeypatch) -> None:
+    scope = ContextScope.from_payload(
+        {
+            "page": "item_store_view",
+            "run_id": "run_1",
+            "active_filters": {
+                "store_id": "CA_1",
+                "item_id": "FOODS_1_001",
+                "forecast_origin_week": 11543,
+                "horizon_weeks": 4,
             },
         }
-    ]
-    answer = (
-        "For forecast-backed revenue exposure over the next 4 weeks, FOODS is the main commercial review "
-        "candidate, but HOUSEHOLD also deserves availability review as a secondary category."
     )
-    assert is_valid_playbook_answer(answer, retrieved)
 
+    monkeypatch.setattr(
+        llm_tools,
+        "get_item_store_detail",
+        lambda *_args: [
+            {
+                "store_id": "CA_1",
+                "item_id": "FOODS_1_001",
+                "cat_id": "FOODS",
+                "dept_id": "FOODS_1",
+                "q50": 100.0,
+                "upper_90_cqr_h4": 150.0,
+                "calibrated_90_upside_unit_exposure_h4": 50.0,
+                "calibrated_90_upside_value_exposure_h4": 125.0,
+                "review_needed": True,
+                "review_reason": "High value exposure",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        llm_tools.repo,
+        "get_historical_demand_context",
+        lambda *_args, **_kwargs: {
+            "history_available": True,
+            "summary": {"n_periods": 3, "direction": "running_above_expected"},
+            "records": [{"forecast_origin_week": 11542, "actual_units": 120.0, "expected_units": 100.0}],
+        },
+    )
+    monkeypatch.setattr(
+        llm_tools.repo,
+        "get_calendar_event_context",
+        lambda *_args, **_kwargs: {
+            "events": [{"event_name": "Thanksgiving"}],
+            "snap_summary": {"CA": {"snap_days_in_target_period": 3}},
+        },
+    )
 
-def test_playbook_repair_prompt_is_not_in_agent_hot_path() -> None:
-    templates = build_prompt_templates()
-    source = Path("src/llm/chains.py").read_text()
-    fallback_source = Path("src/llm/fallbacks.py").read_text()
-    assert "playbook_repair" in templates
-    assert "finalize_playbook_answer" not in source
-    assert "repair_guarded_playbook_answer" not in source
-    assert "repair_playbook_answer" in fallback_source
-    assert "The answer did not use the retrieved revenue exposure playbook enough." in fallback_source
+    result = llm_tools.scoped_tool_functions(scope)["get_planning_context_advice"]()
+
+    assert result["forecast_context"][0]["key_facts"][0]["label"] == "expected demand"
+    assert result["history_context"]["summary"]["direction"] == "running_above_expected"
+    assert result["calendar_context"]["events"][0]["event_name"] == "Thanksgiving"
+    assert result["future_advice"][0]["action_label"] in {"availability_review", "commercial_review_candidate"}
 
 
 def test_agent_graph_returns_structured_answer_without_local_fallback(monkeypatch) -> None:
@@ -163,66 +217,3 @@ def test_agent_graph_returns_structured_answer_without_local_fallback(monkeypatc
 
     assert result["guardrail_status"] == "passed"
     assert result["answer"] == "CA_1 has forecast-backed exposure over the next 4 weeks."
-
-
-def test_invalid_playbook_answer_can_be_replaced_with_scenario_summary() -> None:
-    scope = ContextScope.from_payload({"page": "store_view", "active_filters": {"store_id": "CA_2"}})
-    bad_answer = "The provided metrics indicate high value exposure for FOODS_3_120."
-    assert not is_valid_playbook_answer(bad_answer)
-
-    answer = render_playbook_answer(
-        [
-            {
-                "tool": "get_revenue_exposure_playbook",
-                "result": {
-                    "scenarios": [
-                        {
-                            "scenario_name": "Conservative",
-                            "category_actions": [{"category": "FOODS", "action_label": "availability_review", "exposure_share": 0.6}],
-                        },
-                        {
-                            "scenario_name": "Growth",
-                            "category_actions": [{"category": "HOUSEHOLD", "action_label": "commercial_review_candidate", "exposure_share": 0.3}],
-                        },
-                        {
-                            "scenario_name": "Test",
-                            "category_actions": [{"category": "HOBBIES", "action_label": "targeted_demand_test", "exposure_share": 0.1}],
-                        },
-                    ],
-                    "blocked_actions": ["exact order quantities"],
-                },
-            }
-        ],
-        scope,
-    )
-
-    assert "Conservative" in answer.answer
-    assert "Growth" in answer.answer
-    assert "Test" in answer.answer
-    assert "forecast-backed revenue exposure" in answer.answer
-    assert "FOODS: availability review" in answer.answer
-
-
-def test_playbook_answer_validation_rejects_item_ids_as_categories() -> None:
-    bad_answer = (
-        "The secondary categories with significant exposure are FOODS and other high-exposure items like "
-        "FOODS_3_120, FOODS_3_444, and FOODS_3_441."
-    )
-    retrieved = [
-        {
-            "tool": "get_revenue_exposure_playbook",
-            "result": {
-                "scenarios": [
-                    {
-                        "scenario_name": "Growth",
-                        "category_actions": [
-                            {"category": "FOODS", "action_label": "commercial_review_candidate"},
-                            {"category": "HOUSEHOLD", "action_label": "availability_review"},
-                        ],
-                    }
-                ]
-            },
-        }
-    ]
-
-    assert not is_valid_playbook_answer(bad_answer, retrieved)

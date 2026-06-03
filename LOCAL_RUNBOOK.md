@@ -100,9 +100,11 @@ Docker remains the shippable product path:
 
 ```bash
 make docker-up
-make docker-load
-make docker-llm
 ```
+
+The first launch automatically pulls the configured Ollama model and loads the
+serving database when it is empty. Use `make docker-reload` after regenerating
+artifacts when you want to force a database refresh.
 
 Open:
 

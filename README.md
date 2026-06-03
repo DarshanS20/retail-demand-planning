@@ -1,109 +1,207 @@
 # Demand Risk Analyst
 
-Demand Risk Analyst is a planning-review application built around the existing Walmart M5 h=4 probabilistic forecasting workflow. The modeling notebooks produce store-level LightGBM quantile artifacts, 90% and 95% store-level CQR calibration artifacts, seasonal naive comparisons, dashboard-ready CSVs, and calibrated value exposure fields.
+An end-to-end probabilistic retail demand planning application built on the Walmart M5 dataset. The project turns calibrated four-week demand forecasts into a planner-facing review queue, exposes the results through a FastAPI serving layer, and adds a locally hosted LLM analyst with constrained retrieval tools.
 
-The repo supports two execution modes:
+The portfolio focus is not only model training. This repository demonstrates the full path from feature engineering and time-aware evaluation to uncertainty calibration, value-aware prioritization, artifact serving, observability, and containerized delivery.
 
-- Local mode for day-to-day development without Docker.
-- Docker mode as the shippable product path with Postgres, FastAPI, Streamlit, MLflow, Ollama, and artifact loading.
+## What This Project Does
 
-This is not an inventory optimization system. The project explains cumulative 4-week demand uncertainty and calibrated value exposure; it does not recommend replenishment quantities, stockout probabilities, profit/loss, or week-by-week decomposition inside the h=4 target.
+- Forecasts cumulative item-store unit demand for the next four weeks (`T+1` through `T+4`).
+- Trains store-level LightGBM quantile models for typical, high-demand, and stress scenarios.
+- Applies store-level conformalized quantile regression (CQR) to improve 90% and 95% interval reliability.
+- Converts calibrated upside uncertainty into value exposure using the selling price available at the forecast origin.
+- Serves portfolio, store, category, and item-store views through a Streamlit dashboard and FastAPI API.
+- Runs a local `qwen2.5:3b` model through Ollama for page-aware planning explanations.
+- Logs model artifacts and lineage to MLflow and audit events to PostgreSQL.
 
-## Current Forecasting Design
+This is a demand-risk review tool, not an inventory optimizer. It does not recommend order quantities, estimate stockout probability, or make profit-and-loss claims.
 
-- Target: cumulative 4-week demand from `T+1` through `T+4`.
-- Split: train Weeks 1-195, calibration Weeks 196-247, diagnostic forecast artifact Weeks 248-269, deployment origin Week 273.
-- Main models: `10 stores × h=4 × q05/q50/q90/q95 = 40` LightGBM quantile models.
-- 90% CQR: store-level non-shrinking correction over `[raw_q05, raw_q95]`.
-- 95% CQR: separate q025/q975 boundary models plus store-level non-shrinking correction.
-- Planner-facing exposure: calibrated CQR upper-bound exposure, not raw q95 scenario value.
+## Architecture
 
-## Local Run, No Docker
-
-Local API/LLM development now requires Python 3.10+ because the analyst uses LangChain 1.x agents. The Docker path uses Python 3.11.
-
-Lightest path, dashboard from CSV artifacts:
-
-```bash
-conda activate demand-risk
-make local-dashboard
+```mermaid
+flowchart LR
+    A["Walmart M5 data"] --> B["Feature engineering and time-based splits"]
+    B --> C["Store-level LightGBM quantile models"]
+    C --> D["90% and 95% store-level CQR calibration"]
+    D --> E["Dashboard-ready forecast artifacts"]
+    E --> F["PostgreSQL serving tables"]
+    C --> G["MLflow model lineage"]
+    H["Ollama: qwen2.5:3b"] --> I["Guardrailed LLM analyst"]
+    F --> J["FastAPI"]
+    J --> K["Streamlit planner dashboard"]
+    J --> I
+    I --> K
 ```
 
-Open:
+## Model Design
 
-```text
-Dashboard: http://localhost:8501
-```
+| Area | Implementation |
+| --- | --- |
+| Forecast target | Cumulative demand over the next four weekly periods |
+| Forecast grain | Item-store origin rows |
+| Core models | `10 stores x 1 horizon x 4 quantiles = 40` LightGBM quantile models |
+| Core quantiles | `q05`, `q50`, `q90`, `q95` |
+| 95% boundary models | `10 stores x 1 horizon x 2 quantiles = 20` additional `q025` and `q975` models |
+| Train split | Forecast-origin Weeks `1-195` |
+| Calibration split | Forecast-origin Weeks `196-247` |
+| Holdout test split | Forecast-origin Weeks `248-269` |
+| Deployment origin | Week `273`, predicting Weeks `274-277` |
+| Benchmark | Same-week-last-year seasonal naive forecast scaled to four weeks |
 
-Full local path with local Postgres/FastAPI/MLflow is documented in [LOCAL_RUNBOOK.md](/Users/darshan/Documents/Projects/retail-demand-planning/LOCAL_RUNBOOK.md).
+The main feature set includes lagged demand, rolling demand behavior, intermittent-demand indicators, selling price, price change, calendar seasonality, and event flags. Split boundaries are based on forecast origin to prevent calibration and test origins from being used for fitting.
 
-For API-backed local mode, load the local serving DB from generated artifacts first:
+## Performance Highlights
 
-```bash
-make local-bootstrap
-make local-api-loaded
-```
+The checked-in holdout evaluation contains `670,780` item-store-origin rows. Compared with the seasonal naive benchmark, the LightGBM quantile models materially reduce pinball loss:
 
-## Run With Docker
+| Quantile | Seasonal naive pinball loss | LightGBM pinball loss | Improvement |
+| --- | ---: | ---: | ---: |
+| `q50` | 11.1300 | 6.0952 | 45.24% |
+| `q90` | 6.4579 | 3.5299 | 45.34% |
+| `q95` | 4.7884 | 2.4097 | 49.68% |
 
-Docker is the shippable product path. Build and start the stack:
+### Before And After Calibration
+
+CQR improves reliability by widening intervals selectively at store level. The resulting intervals land close to their intended coverage on the untouched holdout block:
+
+| Interval | Raw coverage | Calibrated coverage | Raw coverage gap | Calibrated coverage gap | Raw width | Calibrated width |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nominal 90% interval | 81.89% | 89.42% | 8.11 pp | 0.58 pp | 44.94 | 47.83 |
+| Nominal 95% interval | 88.13% | 94.53% | 6.87 pp | 0.47 pp | 57.52 | 61.64 |
+
+The 90% interval width increases by 6.45%; the 95% interval width increases by 7.18%. These figures are offline holdout metrics, not live production results. The source artifacts are committed in:
+
+- [`artifacts/m5_demand_planning/benchmark_comparison.csv`](artifacts/m5_demand_planning/benchmark_comparison.csv)
+- [`artifacts/m5_demand_planning/cqr_interval_summary.csv`](artifacts/m5_demand_planning/cqr_interval_summary.csv)
+- [`artifacts/q95/m5_demand_planning_cqr95/cqr95_interval_summary.csv`](artifacts/q95/m5_demand_planning_cqr95/cqr95_interval_summary.csv)
+
+## Run The Full Application With Docker
+
+### Prerequisites
+
+- Docker Desktop or another Docker Engine with Docker Compose
+- At least 8 GB of free memory recommended for the complete local stack
+- At least 20 GB of free disk space recommended for images, the Ollama runtime, and the local model volume
+- The generated `artifacts/` directory included in this repository workspace
+
+### One-Command Startup
 
 ```bash
 make docker-up
 ```
 
-Load existing artifacts into Postgres:
+This builds and starts the complete stack:
+
+| Service | Purpose | URL |
+| --- | --- | --- |
+| `dashboard` | Streamlit planner interface | [http://localhost:8501](http://localhost:8501) |
+| `api` | FastAPI serving layer and Swagger docs | [http://localhost:8000/docs](http://localhost:8000/docs) |
+| `postgres` | Forecast, calibration, risk, registry, and LLM audit tables | `localhost:5432` |
+| `mlflow` | Experiment tracking and imported model lineage | [http://localhost:5050](http://localhost:5050) |
+| `ollama` | Local LLM runtime | [http://localhost:11434](http://localhost:11434) |
+| `artifact_loader` | One-time database bootstrap job | Runs automatically |
+
+On the first launch, Ollama downloads `qwen2.5:3b` into a persistent Docker volume and the artifact loader hydrates PostgreSQL. Later launches reuse the model volume and skip the database import when serving rows are already present.
+
+Track startup progress:
 
 ```bash
-make docker-load
+docker compose ps
+make docker-logs
 ```
 
-Open:
+Stop the application:
+
+```bash
+make docker-down
+```
+
+### Docker Packaging Notes
+
+Docker Compose is the canonical product entry point because the application contains several cooperating services. Service images are defined in [`docker/`](docker/), including a custom [`docker/ollama.Dockerfile`](docker/ollama.Dockerfile) that starts Ollama and ensures the configured local model is available before the API is marked ready.
+
+Generated model artifacts remain mounted read-only from `./artifacts`. This avoids copying several gigabytes of immutable outputs into each application image and keeps rebuilds fast.
+
+Useful maintenance commands:
+
+```bash
+make docker-reload                 # force-reload Postgres after regenerating artifacts
+make docker-llm                    # pull or refresh the configured Ollama model
+make OLLAMA_MODEL=qwen2.5:3b docker-up
+```
+
+## Dashboard Experience
+
+The dashboard contains three planner workflows:
+
+- **Planning Snapshot**: portfolio exposure summary and prioritized review queue.
+- **Store View**: store and category drilldown with calibrated coverage diagnostics.
+- **SKU / Item-Store View**: demand history, scenario forecasts, calibrated uncertainty, and row-level explanation.
+
+The LLM analyst is scoped to the active page and filters. It can explain supported demand-risk metrics through predefined tools, while guardrails block unsupported replenishment, stockout, profit/loss, and week-by-week claims inside the cumulative four-week target.
+
+## API Highlights
+
+Once the stack is running, the most useful endpoints are:
 
 ```text
-Dashboard: http://localhost:8501
-API:       http://localhost:8000/health
-MLflow:    http://localhost:5050
-Ollama:    http://localhost:11434
+GET  /health
+GET  /forecast/snapshot
+GET  /risk/review-queue
+GET  /calibration/summary
+GET  /models/registry
+POST /analyst/query
+POST /analyst/explain-row
+GET  /analyst/audit
 ```
 
-Pull the default local LLM when needed:
+Full interactive documentation is available at [http://localhost:8000/docs](http://localhost:8000/docs).
+
+## Local Development
+
+The lightest development path runs the dashboard directly from generated CSV artifacts:
 
 ```bash
-make docker-llm
+make local-dashboard
 ```
 
-## Local Dashboard Artifacts
-
-To regenerate dashboard CSVs from the current notebook artifacts:
+For local API and LLM development without Docker:
 
 ```bash
-python scripts/generate_dashboard_artifacts.py
+ollama serve
+make local-api-loaded
+make local-dashboard-api
 ```
 
-To force CSV mode even when `API_BASE_URL` is set:
+The detailed local setup steps are documented in [`LOCAL_RUNBOOK.md`](LOCAL_RUNBOOK.md).
+
+## Repository Guide
+
+```text
+dashboard/                 Streamlit views and analyst interface
+src/api/                   FastAPI routes and schemas
+src/artifacts/             Artifact validation and dashboard adapters
+src/data/                  Weekly data and feature construction
+src/llm/                   Analyst prompts, tools, guards, and audit helpers
+src/risk/                  Calibrated value-exposure logic and review queue
+src/serving/               PostgreSQL repositories and artifact loading
+src/tracking/              MLflow integration
+exploration/               Modeling and calibration notebooks
+artifacts/                 Serialized models, predictions, and evaluation outputs
+docker/                    Service-specific Dockerfiles
+tests/                     Serving, calibration, guardrail, and analyst tests
+```
+
+## Verification
+
+Run the Python test suite:
 
 ```bash
-python scripts/run_dashboard.py --csv-only
+make local-test
 ```
 
-## Services
+Validate the Compose configuration:
 
-- `postgres`: serving database for forecast, CQR, risk, model registry, and LLM audit tables.
-- `mlflow`: model lifecycle tracking for future model updates and artifact lineage.
-- `api`: FastAPI backend for runs, forecasts, risk queues, calibration summaries, model registry, and analyst endpoints.
-- `dashboard`: Streamlit planner UI, with API-first loading and CSV fallback.
-- `ollama`: local lightweight LLM runtime.
-- `artifact_loader`: one-off loader that validates current artifacts and loads Postgres.
-
-## Dashboard Pages
-
-- Planning Snapshot: portfolio-level calibrated demand exposure and review queue.
-- Store View: store/category drilldown, calibrated exposure ranking, and coverage diagnostics.
-- SKU / Item-Store View: item-store history, central forecast, calibrated uncertainty, and planner context.
-
-Raw quantiles remain available for SQL lineage and diagnostics. The primary planner-facing uncertainty fields are `lower_90_cqr`, `upper_90_cqr`, `lower_95_cqr`, and `upper_95_cqr`.
-
-## LLM Analyst
-
-The analyst is scoped to the active dashboard context. It uses predefined retrieval tools rather than arbitrary SQL, and guardrails block unsupported inventory, replenishment, stockout, profit/loss, and week-by-week h=4 claims. All analyst requests are designed to be audit logged in Postgres.
+```bash
+docker compose config
+```

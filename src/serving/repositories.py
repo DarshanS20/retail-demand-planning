@@ -4,7 +4,11 @@ from typing import Any
 
 import pandas as pd
 
-from src.storage.db import fetch_dataframe
+from src.storage.db import PROJECT_ROOT, fetch_dataframe
+
+
+CALENDAR_PATH = PROJECT_ROOT / "m5-forecasting-accuracy" / "calendar.csv"
+STATE_PREFIXES = {"CA", "TX", "WI"}
 
 
 def latest_run_id() -> str:
@@ -212,6 +216,308 @@ def get_calibration_summary(run_id: str | None = None, store_id: str | None = No
 def get_model_registry(run_id: str | None = None) -> pd.DataFrame:
     _ = run_id
     return fetch_dataframe("SELECT * FROM model_registry ORDER BY store_id, horizon, quantile")
+
+
+def get_historical_demand_context(
+    run_id: str | None = None,
+    forecast_origin_week: int | None = None,
+    horizon_weeks: int | None = None,
+    store_id: str | None = None,
+    item_id: str | None = None,
+    limit: int = 12,
+) -> dict[str, Any]:
+    window = get_run_window(run_id, forecast_origin_week, horizon_weeks)
+    history = _historical_actuals(
+        window["run_id"],
+        window["forecast_origin_week"],
+        window["horizon_weeks"],
+        store_id=store_id,
+        item_id=item_id,
+        limit=limit,
+    )
+    records = history.where(pd.notna(history), None).to_dict(orient="records")
+    return {
+        **window,
+        "history_available": bool(records),
+        "history_scope": _history_scope(store_id, item_id),
+        "summary": _history_summary(history),
+        "records": records,
+        "notes": [
+            "History is based on prior forecast-origin actuals joined to expected demand where available.",
+            "Actuals summarize the same horizon length as the active forecast window.",
+        ],
+    }
+
+
+def get_run_window(
+    run_id: str | None = None,
+    forecast_origin_week: int | None = None,
+    horizon_weeks: int | None = None,
+) -> dict[str, Any]:
+    if forecast_origin_week is not None:
+        return {
+            "run_id": str(run_id or "latest"),
+            "forecast_origin_week": int(forecast_origin_week),
+            "horizon_weeks": int(horizon_weeks or 4),
+        }
+    resolved = resolve_run_id(run_id)
+    runs = fetch_dataframe(
+        """
+        SELECT run_id, forecast_origin_week, horizon
+        FROM forecast_runs
+        WHERE run_id = %s
+        ORDER BY created_at DESC
+        LIMIT 1
+        """,
+        (resolved,),
+    )
+    if runs.empty:
+        raise LookupError(f"No forecast run metadata found for {resolved}.")
+    row = runs.iloc[0]
+    return {
+        "run_id": resolved,
+        "forecast_origin_week": int(row["forecast_origin_week"]),
+        "horizon_weeks": int(horizon_weeks or row.get("horizon") or 4),
+    }
+
+
+def get_calendar_event_context(
+    run_id: str | None = None,
+    forecast_origin_week: int | None = None,
+    horizon_weeks: int | None = None,
+    store_id: str | None = None,
+) -> dict[str, Any]:
+    window = get_run_window(run_id, forecast_origin_week, horizon_weeks)
+    if not CALENDAR_PATH.exists():
+        return {
+            **window,
+            "calendar_available": False,
+            "events": [],
+            "snap_summary": {},
+            "notes": ["M5 calendar.csv is not available in this workspace."],
+        }
+    calendar = pd.read_csv(CALENDAR_PATH, parse_dates=["date"])
+    return build_calendar_event_context(calendar, store_id=store_id, **window)
+
+
+def build_calendar_event_context(
+    calendar: pd.DataFrame,
+    *,
+    run_id: str,
+    forecast_origin_week: int,
+    horizon_weeks: int,
+    store_id: str | None = None,
+) -> dict[str, Any]:
+    required = {"date", "wm_yr_wk"}
+    missing = sorted(required - set(calendar.columns))
+    if missing:
+        return {
+            "run_id": run_id,
+            "forecast_origin_week": forecast_origin_week,
+            "horizon_weeks": horizon_weeks,
+            "calendar_available": False,
+            "events": [],
+            "snap_summary": {},
+            "notes": [f"Calendar is missing required columns: {missing}."],
+        }
+
+    calendar = calendar.copy()
+    calendar["date"] = pd.to_datetime(calendar["date"])
+    week_order = (
+        calendar.groupby("wm_yr_wk")["date"]
+        .agg(["min", "max"])
+        .reset_index()
+        .sort_values("min")
+        .reset_index(drop=True)
+    )
+    positions = {int(row.wm_yr_wk): idx for idx, row in week_order.iterrows()}
+    origin_pos = positions.get(int(forecast_origin_week))
+    if origin_pos is None:
+        return {
+            "run_id": run_id,
+            "forecast_origin_week": forecast_origin_week,
+            "horizon_weeks": horizon_weeks,
+            "calendar_available": True,
+            "events": [],
+            "snap_summary": {},
+            "notes": ["Forecast origin week is not present in the M5 calendar."],
+        }
+
+    target_weeks = [
+        int(week_order.iloc[pos]["wm_yr_wk"])
+        for pos in range(origin_pos + 1, min(origin_pos + 1 + int(horizon_weeks), len(week_order)))
+    ]
+    origin_week = week_order.iloc[origin_pos]
+    target_rows = calendar[calendar["wm_yr_wk"].isin(target_weeks)]
+    origin_rows = calendar[calendar["wm_yr_wk"] == int(forecast_origin_week)]
+    state = _state_from_store(store_id)
+    return {
+        "run_id": run_id,
+        "forecast_origin_week": int(forecast_origin_week),
+        "horizon_weeks": int(horizon_weeks),
+        "calendar_available": True,
+        "forecast_origin_window": _date_window(origin_week["min"], origin_week["max"]),
+        "target_period": _date_window(target_rows["date"].min(), target_rows["date"].max()) if not target_rows.empty else {},
+        "target_weeks": target_weeks,
+        "events": _event_records(target_rows),
+        "origin_week_events": _event_records(origin_rows),
+        "snap_summary": _snap_summary(target_rows, state),
+        "notes": _calendar_notes(state, len(target_weeks), int(horizon_weeks)),
+    }
+
+
+def _date_window(start: object, end: object) -> dict[str, str]:
+    return {
+        "start": pd.to_datetime(start).date().isoformat(),
+        "end": pd.to_datetime(end).date().isoformat(),
+    }
+
+
+def _state_from_store(store_id: str | None) -> str | None:
+    if not store_id:
+        return None
+    state = str(store_id).split("_", 1)[0].upper()
+    return state if state in STATE_PREFIXES else None
+
+
+def _event_records(frame: pd.DataFrame) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for row in frame.sort_values("date").itertuples(index=False):
+        for suffix in ["1", "2"]:
+            name = getattr(row, f"event_name_{suffix}", None)
+            if pd.isna(name):
+                continue
+            event_type = getattr(row, f"event_type_{suffix}", None)
+            records.append(
+                {
+                    "date": pd.to_datetime(getattr(row, "date")).date().isoformat(),
+                    "week": int(getattr(row, "wm_yr_wk")),
+                    "event_name": str(name),
+                    "event_type": None if pd.isna(event_type) else str(event_type),
+                }
+            )
+    return records
+
+
+def _snap_summary(frame: pd.DataFrame, state: str | None) -> dict[str, Any]:
+    states = [state] if state else sorted(STATE_PREFIXES)
+    summary: dict[str, Any] = {}
+    for state_code in states:
+        column = f"snap_{state_code}"
+        if column not in frame:
+            continue
+        snap_days = frame[pd.to_numeric(frame[column], errors="coerce").fillna(0).astype(int) == 1]
+        summary[state_code] = {
+            "snap_days_in_target_period": int(len(snap_days)),
+            "snap_dates": [pd.to_datetime(value).date().isoformat() for value in snap_days["date"].head(10)],
+        }
+    return summary
+
+
+def _calendar_notes(state: str | None, available_weeks: int, requested_weeks: int) -> list[str]:
+    notes = [
+        "Events and SNAP flags come from the M5 calendar artifact and can explain timing context, not causal lift by themselves.",
+    ]
+    if state:
+        notes.append(f"SNAP summary is restricted to {state}, inferred from the active store id.")
+    else:
+        notes.append("No active store state is selected, so SNAP is summarized separately for CA, TX, and WI.")
+    if available_weeks < requested_weeks:
+        notes.append("The calendar ended before the full requested forecast horizon was available.")
+    return notes
+
+
+def _historical_actuals(
+    run_id: str,
+    forecast_origin_week: int,
+    horizon_weeks: int,
+    *,
+    store_id: str | None,
+    item_id: str | None,
+    limit: int,
+) -> pd.DataFrame:
+    params: list[Any] = [run_id, int(horizon_weeks), int(forecast_origin_week)]
+    filters = ["f.run_id = %s", "a.horizon_weeks = %s", "a.forecast_origin_week < %s"]
+    if store_id:
+        filters.append("a.store_id = %s")
+        params.append(store_id)
+    if item_id:
+        filters.append("a.item_id = %s")
+        params.append(item_id)
+    params.append(int(limit))
+    where_clause = " AND ".join(filters)
+    return fetch_dataframe(
+        f"""
+        SELECT
+            a.forecast_origin_week,
+            a.horizon_weeks,
+            COUNT(*) AS n_item_store_rows,
+            SUM(a.actual_cumulative_demand) AS actual_units,
+            SUM(f.q50) AS expected_units,
+            SUM(a.actual_cumulative_demand - f.q50) AS demand_gap_units,
+            AVG(a.actual_cumulative_demand - f.q50) AS avg_item_gap_units,
+            SUM(a.actual_value) AS actual_value,
+            SUM(f.q50_value) AS expected_value,
+            SUM(a.actual_value - f.q50_value) AS demand_gap_value
+        FROM actuals a
+        JOIN forecasts f
+          ON f.forecast_origin_week = a.forecast_origin_week
+         AND f.store_id = a.store_id
+         AND f.item_id = a.item_id
+         AND f.horizon_weeks = a.horizon_weeks
+        WHERE {where_clause}
+        GROUP BY a.forecast_origin_week, a.horizon_weeks
+        ORDER BY a.forecast_origin_week DESC
+        LIMIT %s
+        """,
+        tuple(params),
+    )
+
+
+def _history_scope(store_id: str | None, item_id: str | None) -> str:
+    if store_id and item_id:
+        return "item_store"
+    if store_id:
+        return "store"
+    return "portfolio"
+
+
+def _history_summary(history: pd.DataFrame) -> dict[str, Any]:
+    if history.empty:
+        return {
+            "n_periods": 0,
+            "direction": "no_history",
+            "notes": ["No prior actuals were found for this active scope and horizon."],
+        }
+    ordered = history.sort_values("forecast_origin_week")
+    gaps = pd.to_numeric(ordered["demand_gap_units"], errors="coerce").dropna()
+    actuals = pd.to_numeric(ordered["actual_units"], errors="coerce").dropna()
+    expected = pd.to_numeric(ordered["expected_units"], errors="coerce").dropna()
+    recent = ordered.iloc[-1]
+    avg_gap = float(gaps.mean()) if not gaps.empty else None
+    direction = "close_to_expected"
+    if avg_gap is not None and not expected.empty:
+        baseline = max(abs(float(expected.mean())), 1.0)
+        relative_gap = avg_gap / baseline
+        if relative_gap > 0.05:
+            direction = "running_above_expected"
+        elif relative_gap < -0.05:
+            direction = "running_below_expected"
+    return {
+        "n_periods": int(len(ordered)),
+        "direction": direction,
+        "avg_actual_units": round(float(actuals.mean()), 4) if not actuals.empty else None,
+        "avg_expected_units": round(float(expected.mean()), 4) if not expected.empty else None,
+        "avg_demand_gap_units": round(avg_gap, 4) if avg_gap is not None else None,
+        "latest_forecast_origin_week": int(recent["forecast_origin_week"]),
+        "latest_actual_units": _none_if_na(recent.get("actual_units")),
+        "latest_expected_units": _none_if_na(recent.get("expected_units")),
+        "latest_demand_gap_units": _none_if_na(recent.get("demand_gap_units")),
+    }
+
+
+def _none_if_na(value: Any) -> Any:
+    return None if pd.isna(value) else value
 
 
 def get_llm_audit_events(limit: int = 25) -> pd.DataFrame:

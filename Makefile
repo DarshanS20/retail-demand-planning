@@ -2,10 +2,11 @@ PYTHON ?= python3
 STREAMLIT_PORT ?= 8501
 API_PORT ?= 8000
 MLFLOW_PORT ?= 5050
+OLLAMA_MODEL ?= qwen2.5:3b
 DATABASE_URL ?= postgresql://demand_user:demand_pass@localhost:5432/demand_risk
 MLFLOW_TRACKING_URI ?= http://localhost:$(MLFLOW_PORT)
 
-.PHONY: help local-dashboard local-dashboard-api local-api local-api-loaded local-bootstrap local-load local-mlflow local-test docker-up docker-build docker-load docker-llm docker-down docker-logs
+.PHONY: help local-dashboard local-dashboard-api local-api local-api-loaded local-bootstrap local-load local-mlflow local-test docker-up docker-build docker-load docker-reload docker-llm docker-down docker-logs
 
 help:
 	@echo "Local, no Docker:"
@@ -20,9 +21,10 @@ help:
 	@echo "  make local-test           Run tests"
 	@echo ""
 	@echo "Docker, shippable product:"
-	@echo "  make docker-up        Build and start the full stack"
-	@echo "  make docker-load      Load artifacts into Docker Postgres"
-	@echo "  make docker-llm       Pull the default Ollama model"
+	@echo "  make docker-up        Build, initialize, and start the full stack"
+	@echo "  make docker-load      Load artifacts only when Docker Postgres is empty"
+	@echo "  make docker-reload    Force-reload artifacts into Docker Postgres"
+	@echo "  make docker-llm       Pull or refresh the configured Ollama model"
 	@echo "  make docker-down      Stop the stack"
 
 local-dashboard:
@@ -50,16 +52,19 @@ local-test:
 	$(PYTHON) -m pytest -q
 
 docker-up:
-	docker compose up --build -d postgres mlflow ollama api dashboard
+	OLLAMA_MODEL=$(OLLAMA_MODEL) docker compose up --build -d
 
 docker-build:
 	docker compose build
 
 docker-load:
-	docker compose --profile tools run --rm artifact_loader
+	docker compose run --rm artifact_loader
+
+docker-reload:
+	docker compose run --rm artifact_loader python scripts/bootstrap_local_db.py --force --with-mlflow
 
 docker-llm:
-	docker compose exec ollama ollama pull qwen2.5:3b
+	docker compose exec ollama ollama pull $(OLLAMA_MODEL)
 
 docker-down:
 	docker compose down

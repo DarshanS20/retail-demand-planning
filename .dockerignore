@@ -1,7 +1,12 @@
 .git
 .DS_Store
+.pytest_cache/
 tmp/
 m5-forecasting-accuracy/
+artifacts/
+exploration/
+output/
+plots/
 __pycache__/
 *.pyc
 .venv/

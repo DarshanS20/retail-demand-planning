@@ -9,7 +9,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY dashboard ./dashboard
+COPY src ./src
+
+VOLUME ["/app/artifacts"]
 
 EXPOSE 8501
 

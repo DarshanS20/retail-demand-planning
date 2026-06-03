@@ -55,7 +55,7 @@ class ContextScope:
             )
         elif scope_type == "model_trust":
             allowed_store_ids = (store_id,) if store_id else ()
-            forbidden = "Model Trust context discusses calibration, coverage, and model lineage; it cannot make replenishment decisions."
+            forbidden = "Model Trust context discusses planner-facing forecast reliability limits; it cannot make replenishment decisions."
 
         return cls(
             scope_type=scope_type,
@@ -96,6 +96,8 @@ class ContextScope:
             f"page = {self.page}\n"
             f"scope_type = {self.scope_type}\n"
             f"run_id = {self.run_id}\n"
+            f"forecast_origin_week = {self.forecast_origin_week or 'latest run origin'}\n"
+            f"horizon_weeks = {self.horizon_weeks}\n"
             f"allowed_store_ids = {stores}\n"
             f"allowed_item_ids = {items}\n"
             f"forbidden = {self.forbidden_scope_message}"

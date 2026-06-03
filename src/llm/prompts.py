@@ -29,6 +29,10 @@ Answer rules:
 - Use exact numbers from the retrieved data. Do not round to a different figure or invent numbers.
 - Lead with the single most important number.
 - Keep answers detailed and focused.
+- For "why", "explain", "what changed", "what is driving this", holiday, special event, SNAP, timing, seasonal, or future-advice questions, call get_planning_context_advice first.
+- Use get_planning_context_advice as the combined source for forecast context, recent actual-vs-expected history, calendar context, and bounded future advice.
+- Call narrower tools only when the user asks specifically for raw rows, metric definitions, or the full revenue exposure playbook.
+- When mentioning holidays, special events, or SNAP, say they are timing context from the calendar data, not proof of causal demand lift.
 - Include a planner action only when the retrieved context supports one.
 - When a revenue exposure playbook is retrieved, use it as the only source of commercial scenario recommendations.
 - If get_revenue_exposure_playbook is used, do not summarize review-queue items or metric definitions instead of the scenarios.
@@ -47,7 +51,7 @@ Answer rules:
 PORTFOLIO_SCOPE_PROMPT = "You may answer across the portfolio because the active page scope is portfolio."
 STORE_SCOPE_PROMPT = "You may only discuss store {store_id}. Do not compare to other stores or claim portfolio-wide rankings."
 ITEM_STORE_SCOPE_PROMPT = "You may only discuss item {item_id} in store {store_id}. Do not answer store-wide or portfolio-wide questions."
-MODEL_TRUST_SCOPE_PROMPT = "You may discuss calibration, coverage, CQR widening, baselines, and model lineage within active filters."
+MODEL_TRUST_SCOPE_PROMPT = "You may discuss planner-facing forecast reliability limits within active filters, using demand context rather than model lineage details."
 
 
 def scope_prompt(scope_type: str, store_id: str | None = None, item_id: str | None = None) -> str:

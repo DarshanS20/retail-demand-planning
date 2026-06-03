@@ -11,7 +11,6 @@ RUN pip install --no-cache-dir -r requirements-dashboard.txt
 
 COPY dashboard ./dashboard
 COPY src ./src
-COPY artifacts ./artifacts
 
 EXPOSE 8501
 
