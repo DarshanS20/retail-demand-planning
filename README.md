@@ -16,23 +16,6 @@ The portfolio focus is not only model training. This repository demonstrates the
 
 This is a demand-risk review tool, not an inventory optimizer. It does not recommend order quantities, estimate stockout probability, or make profit-and-loss claims.
 
-## Architecture
-
-```mermaid
-flowchart LR
-    A["Walmart M5 data"] --> B["Feature engineering and time-based splits"]
-    B --> C["Store-level LightGBM quantile models"]
-    C --> D["90% and 95% store-level CQR calibration"]
-    D --> E["Dashboard-ready forecast artifacts"]
-    E --> F["PostgreSQL serving tables"]
-    C --> G["MLflow model lineage"]
-    H["Ollama: qwen2.5:3b"] --> I["Guardrailed LLM analyst"]
-    F --> J["FastAPI"]
-    J --> K["Streamlit planner dashboard"]
-    J --> I
-    I --> K
-```
-
 ## Model Design
 
 | Area | Implementation |
@@ -86,6 +69,16 @@ The 90% interval width increases by 6.45%; the 95% interval width increases by 7
 
 ### One-Command Startup
 
+Large generated artifacts are tracked with Git LFS. Before the first Compose run
+from a fresh clone, fetch them on the host:
+
+```bash
+git lfs install
+git lfs pull
+```
+
+Then start the stack:
+
 ```bash
 make docker-up
 ```
@@ -106,7 +99,7 @@ On the first launch, Ollama downloads `qwen2.5:3b` into a persistent Docker volu
 Track startup progress:
 
 ```bash
-docker compose ps
+docker compose -f docker/docker-compose.yml ps
 make docker-logs
 ```
 
@@ -118,7 +111,7 @@ make docker-down
 
 ### Docker Packaging Notes
 
-Docker Compose is the canonical product entry point because the application contains several cooperating services. Service images are defined in [`docker/`](docker/), including a custom [`docker/ollama.Dockerfile`](docker/ollama.Dockerfile) that starts Ollama and ensures the configured local model is available before the API is marked ready.
+Docker Compose is the only supported product entry point because the application contains several cooperating services. The Compose file lives at [`docker/docker-compose.yml`](docker/docker-compose.yml). Do not run the root [`Dockerfile`](Dockerfile) directly with `docker build` / `docker run`; Compose uses that file only as a set of named build targets for `api`, `dashboard`, `mlflow`, and `ollama`.
 
 Generated model artifacts remain mounted read-only from `./artifacts`. This avoids copying several gigabytes of immutable outputs into each application image and keeps rebuilds fast.
 
@@ -126,7 +119,6 @@ Useful maintenance commands:
 
 ```bash
 make docker-reload                 # force-reload Postgres after regenerating artifacts
-make docker-llm                    # pull or refresh the configured Ollama model
 make OLLAMA_MODEL=qwen2.5:3b docker-up
 ```
 
@@ -168,9 +160,11 @@ make local-dashboard
 For local API and LLM development without Docker:
 
 ```bash
+conda activate demand-risk
+python3 --version  # should be Python 3.11.x
+python3 -m pip install -r requirements-api.txt -r requirements-dashboard.txt
 ollama serve
-make local-api-loaded
-make local-dashboard-api
+make local-app
 ```
 
 The detailed local setup steps are documented in [`LOCAL_RUNBOOK.md`](LOCAL_RUNBOOK.md).
@@ -203,5 +197,10 @@ make local-test
 Validate the Compose configuration:
 
 ```bash
-docker compose config
+docker compose -f docker/docker-compose.yml config
 ```
+
+GitHub Actions runs a Docker Compose smoke test with
+[`docker/docker-compose.ci.yml`](docker/docker-compose.ci.yml). That CI stack
+hydrates Git LFS artifacts, loads Postgres, starts MLflow, API, and dashboard,
+and skips the expensive Ollama model pull.

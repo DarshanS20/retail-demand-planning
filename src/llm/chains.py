@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 from typing import Any
 
 from src.llm.answers import scope_prompt_for, standard_limitations
@@ -142,15 +144,92 @@ def _ensure_ollama_reachable(ollama_url: str, model_name: str) -> None:
 
 
 def _structured_answer(result: Any) -> AnalystAnswer:
-    if not isinstance(result, dict) or "structured_response" not in result:
-        raise LangChainUnavailable("LangChain agent did not return a structured_response.")
-    structured = result["structured_response"]
+    if not isinstance(result, dict):
+        raise LangChainUnavailable("LangChain agent returned an unexpected result.")
+
+    structured = result.get("structured_response")
+    if structured is None:
+        structured = _structured_answer_from_tool_calls(result)
+    if structured is None:
+        structured = _structured_answer_from_message_content(result)
+    if structured is None:
+        raise LangChainUnavailable("LangChain agent did not return a structured AnalystAnswer.")
+
     if isinstance(structured, AnalystAnswer):
         return structured
     try:
         return AnalystAnswer.model_validate(structured)
     except Exception as exc:
         raise LangChainUnavailable(f"LangChain agent returned invalid AnalystAnswer: {exc}") from exc
+
+
+def _structured_answer_from_tool_calls(result: dict[str, Any]) -> Any:
+    for message in reversed(result.get("messages", []) or []):
+        for call in getattr(message, "tool_calls", []) or []:
+            name = call.get("name") if isinstance(call, dict) else getattr(call, "name", None)
+            args = call.get("args") if isinstance(call, dict) else getattr(call, "args", None)
+            if name == AnalystAnswer.__name__ and args:
+                return args
+
+        additional_kwargs = getattr(message, "additional_kwargs", {}) or {}
+        for call in additional_kwargs.get("tool_calls", []) or []:
+            function = call.get("function", {}) if isinstance(call, dict) else {}
+            if function.get("name") != AnalystAnswer.__name__:
+                continue
+            arguments = function.get("arguments")
+            if isinstance(arguments, str):
+                try:
+                    return json.loads(arguments)
+                except json.JSONDecodeError:
+                    continue
+            if isinstance(arguments, dict):
+                return arguments
+    return None
+
+
+def _structured_answer_from_message_content(result: dict[str, Any]) -> Any:
+    for message in reversed(result.get("messages", []) or []):
+        text = _message_text(getattr(message, "content", None))
+        if not text:
+            continue
+        parsed = _json_object_from_text(text)
+        if parsed is not None:
+            return parsed
+        return {"answer": text, "limitations": standard_limitations(), "numbers_used": [], "scope_references": []}
+    return None
+
+
+def _message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+        return "\n".join(parts).strip()
+    return ""
+
+
+def _json_object_from_text(text: str) -> dict[str, Any] | None:
+    candidates = [text]
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
+    if fenced:
+        candidates.insert(0, fenced.group(1))
+    inline = re.search(r"(\{.*\})", text, flags=re.DOTALL)
+    if inline:
+        candidates.append(inline.group(1))
+
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return None
 
 
 def _blocked_result(scope: ContextScope, answer_text: str, intent: str, reason: str | None) -> dict[str, Any]:

@@ -1,0 +1,72 @@
+name: Docker Compose smoke test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: docker-compose-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository and LFS artifacts
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Ensure LFS artifacts are hydrated
+        run: |
+          git lfs pull
+          test "$(head -n 1 artifacts/m5_demand_planning/dashboard/forecast_runs.csv)" != "version https://git-lfs.github.com/spec/v1"
+
+      - name: Show disk before build
+        run: df -h
+
+      - name: Validate CI Compose config
+        run: docker compose -f docker/docker-compose.ci.yml config --quiet
+
+      - name: Build and start CI stack
+        run: docker compose -f docker/docker-compose.ci.yml up --build -d
+
+      - name: Wait for API health
+        run: |
+          for i in {1..60}; do
+            if curl --fail --silent http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 5
+          done
+          docker compose -f docker/docker-compose.ci.yml ps
+          docker compose -f docker/docker-compose.ci.yml logs api artifact_loader postgres
+          exit 1
+
+      - name: Check dashboard and MLflow
+        run: |
+          curl --fail --silent --output /dev/null http://localhost:8501
+          curl --fail --silent --output /dev/null http://localhost:5050/health
+
+      - name: Check loaded serving rows
+        run: |
+          docker compose -f docker/docker-compose.ci.yml exec -T postgres \
+            psql -U demand_user -d demand_risk \
+            -c "SELECT (SELECT COUNT(*) FROM forecast_runs) AS forecast_runs, (SELECT COUNT(*) FROM forecasts) AS forecasts, (SELECT COUNT(*) FROM forecast_item_store) AS forecast_item_store;"
+
+      - name: Show service status
+        if: always()
+        run: docker compose -f docker/docker-compose.ci.yml ps
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose -f docker/docker-compose.ci.yml logs --no-color
+
+      - name: Tear down stack
+        if: always()
+        run: docker compose -f docker/docker-compose.ci.yml down -v --remove-orphans
