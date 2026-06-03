@@ -45,6 +45,10 @@ def render_chat_bubble(
     prompt = st.chat_input("Ask about your forecast…")
 
     if prompt:
+        # Capture prior turns BEFORE appending the new user message so the
+        # analyst can resolve follow-ups like "Sure, give me potential actions".
+        prior_history = _recent_history(st.session_state[history_key])
+
         # Show user message immediately
         st.session_state[history_key].append({"role": "user", "content": prompt})
         with st.chat_message("user"):
@@ -61,6 +65,7 @@ def render_chat_bubble(
                         "question": prompt,
                         "active_filters": _clean_filters(active_filters),
                         "session_id": st.session_state["analyst_session_id"],
+                        "history": prior_history,
                     },
                 )
 
@@ -93,3 +98,13 @@ def render_chat_bubble(
 def _ensure_session_id() -> None:
     if "analyst_session_id" not in st.session_state:
         st.session_state["analyst_session_id"] = str(uuid.uuid4())
+
+
+def _recent_history(messages: list[dict[str, Any]], max_turns: int = 6) -> list[dict[str, Any]]:
+    """Return the last few role/content pairs for conversational context."""
+    recent = messages[-max_turns:]
+    return [
+        {"role": message["role"], "content": message["content"]}
+        for message in recent
+        if message.get("role") in {"user", "assistant"} and message.get("content")
+    ]

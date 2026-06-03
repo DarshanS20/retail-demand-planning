@@ -20,7 +20,7 @@ def trace_metadata(scope: ContextScope, intent: str | None = None, guardrail_sta
         "item_id": scope.item_id,
         "intent": intent,
         "guardrail_status": guardrail_status,
-        "model_name": os.getenv("OLLAMA_MODEL", "qwen2.5:3b"),
+        "model_name": os.getenv("OLLAMA_MODEL", "qwen2.5:7b"),
     }
 
 

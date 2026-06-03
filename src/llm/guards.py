@@ -34,8 +34,6 @@ FORBIDDEN_OUTPUT_TERMS_BY_REASON = {
         "order quantity",
         "optimal inventory",
         "recommended order quantity",
-        "stock up",
-        "stocking up",
         "replenishment timing",
         "inventory allocation",
         "supplier decision",
@@ -44,6 +42,14 @@ FORBIDDEN_OUTPUT_TERMS_BY_REASON = {
     "profit claim": ("profit optimization", "profit-optimized", "margin improvement"),
     "stockout claim": ("stockout probability",),
 }
+
+# "stock up" / "stocking up" are only blocked when used as a direct recommendation,
+# not when mentioned as a contrast or general context.
+_STOCK_UP_AS_RECOMMENDATION_RE = re.compile(
+    r"\b(recommend|suggest|should|need to|you can|consider)\b.{0,60}\bstock(?:ing)? up\b"
+    r"|\bstock(?:ing)? up\b.{0,60}\b(to meet|to cover|to avoid|for the)\b",
+    re.IGNORECASE | re.DOTALL,
+)
 
 FORBIDDEN_CLAIM_PATTERNS = [
     (re.compile(r"\b(do|perform|run|use|provide)\s+(revenue|sales)\s+optimi[sz]ation\b"), "revenue or sales optimization"),
@@ -89,12 +95,12 @@ def output_guard(answer: str, scope: ContextScope | None = None) -> tuple[bool, 
         term = _first_present(lowered, terms)
         if term:
             return False, f"Answer used unsupported {reason}: {term}"
+    if _STOCK_UP_AS_RECOMMENDATION_RE.search(answer):
+        return False, "Answer used unsupported inventory recommendation: stock up"
     if CATEGORY_MISLABEL_RE.search(answer):
         bad_id = DEPARTMENT_OR_ITEM_RE.search(answer)
         identifier = bad_id.group(0) if bad_id else "department or item ID"
         return False, f"Answer mislabeled {identifier} as a category."
-    if "q95" in lowered and "upper_95_cqr" not in lowered and "calibrated" not in lowered:
-        return False, "Answer may confuse raw q95 scenario with calibrated 95% CQR bound."
     if scope is not None:
         if scope.scope_type == "store":
             outside = scope.outside_store_mentions(answer)

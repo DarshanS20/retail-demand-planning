@@ -56,6 +56,7 @@ TOOL_DESCRIPTIONS = {
     "get_revenue_exposure_playbook": "Read deterministic Conservative, Growth, and Test revenue exposure scenarios for the active scope.",
     "get_contextual_demand_explanation": "Read deterministic explanatory facts from the active forecast data, including calendar events/SNAP timing when available.",
     "get_planning_context_advice": "Read one combined planning packet: forecast explanation, recent actual-vs-expected history, holiday/event/SNAP context, and bounded future advice.",
+    "get_demand_coverage": "Read per-category demand-coverage unit figures (expected, conservative 90% ceiling, stress 95%) for the active scope. These are demand to plan to cover, not purchase or reorder quantities.",
     "get_metric_definition": "Explain one registered forecasting or exposure metric in planner-facing language.",
     "get_store_summary_scoped": "Read demand and exposure summary rows restricted to the active store.",
     "get_store_review_queue_scoped": "Read top item/store review rows restricted to the active store.",
@@ -160,6 +161,38 @@ def get_planning_context_advice_scoped(scope: ContextScope) -> dict[str, Any]:
             "Inventory, margin, promotion calendar, lead time, stock position, and elasticity data are not available.",
             "Calendar events and SNAP flags are timing context, not proof of causal demand lift.",
         ],
+    }
+
+
+def get_demand_coverage_scoped(scope: ContextScope) -> dict[str, Any]:
+    """Per-category demand-coverage unit figures for the active scope.
+
+    Returns expected (q50), conservative (90% ceiling), and stress (95%) units to plan
+    to cover — explicitly NOT purchase or reorder quantities.
+    """
+    store_id = scope.store_id if scope.scope_type in {"store", "item_store"} else None
+    records = _compact_records(repo.get_category_demand_coverage(scope.run_id, store_id), 10)
+    categories = [
+        {
+            "category": row.get("cat_id"),
+            "expected_units": row.get("expected_units_h4"),
+            "conservative_90_ceiling_units": row.get("conservative_90_units_h4"),
+            "stress_95_ceiling_units": row.get("stress_95_units_h4"),
+            "upside_buffer_units": row.get("upside_90_buffer_units_h4"),
+            "n_item_store_rows": row.get("n_item_store_rows"),
+        }
+        for row in records
+    ]
+    return {
+        "scope": scope.as_dict(),
+        "horizon_weeks": scope.horizon_weeks or 4,
+        "coverage_basis": "calibrated cumulative demand over the horizon",
+        "categories": categories,
+        "caveat": (
+            "These are demand-coverage figures, not purchase or reorder quantities. "
+            "To convert to an order quantity, subtract current on-hand and in-transit stock "
+            "and apply a service-level policy, none of which this system has."
+        ),
     }
 
 
@@ -494,10 +527,14 @@ def scoped_tool_functions(scope: ContextScope) -> dict[str, Callable[..., dict[s
         def planning_context_advice() -> dict[str, Any]:
             return get_planning_context_advice_scoped(scope)
 
+        def demand_coverage() -> dict[str, Any]:
+            return get_demand_coverage_scoped(scope)
+
         return {
             "get_store_summary_scoped": _named_tool("get_store_summary_scoped", store_summary),
             "get_store_review_queue_scoped": _named_tool("get_store_review_queue_scoped", store_review_queue),
             "get_planning_context_advice": _named_tool("get_planning_context_advice", planning_context_advice),
+            "get_demand_coverage": _named_tool("get_demand_coverage", demand_coverage),
             "get_contextual_demand_explanation": _named_tool("get_contextual_demand_explanation", contextual_demand_explanation),
             "get_revenue_exposure_playbook": _named_tool("get_revenue_exposure_playbook", revenue_exposure_playbook),
             "get_category_summary_for_store_scoped": _named_tool("get_category_summary_for_store_scoped", store_category_summary),
@@ -542,12 +579,16 @@ def scoped_tool_functions(scope: ContextScope) -> dict[str, Callable[..., dict[s
     def planning_context_advice() -> dict[str, Any]:
         return get_planning_context_advice_scoped(scope)
 
+    def demand_coverage() -> dict[str, Any]:
+        return get_demand_coverage_scoped(scope)
+
     return {
         "get_portfolio_snapshot": _named_tool("get_portfolio_snapshot", lambda: _scoped_payload(scope, portfolio_snapshot()["records"])),
         "get_store_summary": _named_tool("get_store_summary", store_summary),
         "get_category_summary": _named_tool("get_category_summary", category_summary),
         "get_store_review_queue": _named_tool("get_store_review_queue", store_review_queue),
         "get_planning_context_advice": _named_tool("get_planning_context_advice", planning_context_advice),
+        "get_demand_coverage": _named_tool("get_demand_coverage", demand_coverage),
         "get_contextual_demand_explanation": _named_tool("get_contextual_demand_explanation", contextual_demand_explanation),
         "get_revenue_exposure_playbook": _named_tool("get_revenue_exposure_playbook", revenue_exposure_playbook),
         "get_metric_definition": _named_tool("get_metric_definition", metric_definition),

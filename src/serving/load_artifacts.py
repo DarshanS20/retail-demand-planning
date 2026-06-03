@@ -55,7 +55,21 @@ def load_csv(name: str, directory: Path = DASHBOARD_DIR) -> pd.DataFrame:
     path = directory / f"{name}.csv"
     if not path.exists():
         raise FileNotFoundError(f"Missing dashboard artifact: {path}")
+    if _is_git_lfs_pointer(path):
+        relative_path = path.relative_to(PROJECT_ROOT)
+        raise RuntimeError(
+            f"Dashboard artifact {relative_path} is a Git LFS pointer, not the real CSV. "
+            "Fetch the large artifacts on the host before starting Docker Compose:\n\n"
+            "  git lfs install\n"
+            "  git lfs pull\n"
+        )
     return pd.read_csv(path)
+
+
+def _is_git_lfs_pointer(path: Path) -> bool:
+    with path.open("rb") as f:
+        first_line = f.readline(128)
+    return first_line == b"version https://git-lfs.github.com/spec/v1\n"
 
 
 def load_metadata() -> dict[str, object]:

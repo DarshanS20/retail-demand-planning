@@ -1,0 +1,117 @@
+name: retail-demand-planning-ci
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: demand_risk
+      POSTGRES_USER: demand_user
+      POSTGRES_PASSWORD: demand_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - demand_postgres_data:/var/lib/postgresql/data
+      - ../src/storage/create_tables.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demand_user -d demand_risk"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mlflow:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: mlflow
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://demand_user:demand_pass@postgres:5432/demand_risk
+      MLFLOW_DEFAULT_ARTIFACT_ROOT: /mlflow/artifacts
+    ports:
+      - "5050:5000"
+    volumes:
+      - mlflow_artifacts:/mlflow/artifacts
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    command:
+      [
+        "mlflow",
+        "server",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "5000",
+        "--backend-store-uri",
+        "postgresql+psycopg2://demand_user:demand_pass@postgres:5432/demand_risk",
+        "--default-artifact-root",
+        "/mlflow/artifacts"
+      ]
+
+  artifact_loader:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://demand_user:demand_pass@postgres:5432/demand_risk
+      PYTHONPATH: /app
+    volumes:
+      - ../artifacts:/app/artifacts:ro
+    command: ["python", "scripts/bootstrap_local_db.py"]
+
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: api
+    restart: unless-stopped
+    depends_on:
+      artifact_loader:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://demand_user:demand_pass@postgres:5432/demand_risk
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      OLLAMA_ENABLED: "false"
+      PYTHONPATH: /app
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../artifacts:/app/artifacts:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    command: ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+  dashboard:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: dashboard
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_BASE_URL: http://api:8000
+      PYTHONPATH: /app
+    ports:
+      - "8501:8501"
+    volumes:
+      - ../artifacts:/app/artifacts:ro
+    command: ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+
+volumes:
+  demand_postgres_data:
+  mlflow_artifacts:

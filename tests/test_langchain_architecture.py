@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from src.llm.context import build_chain_context
 from src.llm import chains
@@ -217,3 +218,33 @@ def test_agent_graph_returns_structured_answer_without_local_fallback(monkeypatc
 
     assert result["guardrail_status"] == "passed"
     assert result["answer"] == "CA_1 has forecast-backed exposure over the next 4 weeks."
+
+
+def test_structured_answer_accepts_langchain_tool_call_shape() -> None:
+    message = SimpleNamespace(
+        tool_calls=[
+            {
+                "name": "AnalystAnswer",
+                "args": {
+                    "answer": "Demand risk is concentrated in CA stores.",
+                    "limitations": [],
+                    "numbers_used": ["sum_q50_value_h4"],
+                    "scope_references": ["planning_snapshot"],
+                },
+            }
+        ]
+    )
+
+    answer = chains._structured_answer({"messages": [message]})
+
+    assert answer.answer == "Demand risk is concentrated in CA stores."
+    assert answer.numbers_used == ["sum_q50_value_h4"]
+
+
+def test_structured_answer_wraps_plain_model_text() -> None:
+    message = SimpleNamespace(content="Demand risk is elevated in the current planning snapshot.")
+
+    answer = chains._structured_answer({"messages": [message]})
+
+    assert answer.answer == "Demand risk is elevated in the current planning snapshot."
+    assert answer.limitations

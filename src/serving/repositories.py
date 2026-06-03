@@ -154,6 +154,42 @@ def get_category_summary(run_id: str | None = None, store_id: str | None = None)
     )
 
 
+def get_category_demand_coverage(run_id: str | None = None, store_id: str | None = None) -> pd.DataFrame:
+    """Per-category demand-coverage unit figures: expected (q50), 90% ceiling, 95% stress.
+
+    These are demand-side coverage numbers, not purchase quantities.
+    """
+    resolved = resolve_run_id(run_id)
+    params: list[Any] = [resolved]
+    store_filter = ""
+    store_select = "store_id"
+    store_group = ", store_id"
+    if store_id:
+        store_filter = "AND store_id = %s"
+        params.append(store_id)
+    else:
+        store_select = "NULL::TEXT AS store_id"
+        store_group = ""
+    return fetch_dataframe(
+        f"""
+        SELECT
+            {store_select},
+            cat_id,
+            COUNT(*) AS n_item_store_rows,
+            SUM(q50) AS expected_units_h4,
+            SUM(upper_90_cqr_h4) AS conservative_90_units_h4,
+            SUM(upper_95_cqr_h4) AS stress_95_units_h4,
+            SUM(calibrated_90_upside_unit_exposure_h4) AS upside_90_buffer_units_h4,
+            SUM(calibrated_95_upside_unit_exposure_h4) AS upside_95_buffer_units_h4
+        FROM forecast_item_store
+        WHERE run_id = %s {store_filter}
+        GROUP BY cat_id{store_group}
+        ORDER BY expected_units_h4 DESC NULLS LAST
+        """,
+        tuple(params),
+    )
+
+
 def get_revenue_exposure_category_inputs(run_id: str | None = None, store_id: str | None = None) -> pd.DataFrame:
     resolved = resolve_run_id(run_id)
     params: list[Any] = [resolved]
