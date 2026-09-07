@@ -205,6 +205,7 @@ def test_agent_graph_returns_structured_answer_without_local_fallback(monkeypatc
                 "messages": [],
             }
 
+    monkeypatch.setattr(chains, "preflight_guard", lambda question, **kwargs: (True, None, "planning_summary"))
     monkeypatch.setattr(chains, "_ensure_ollama_reachable", lambda ollama_url, model_name: None)
     monkeypatch.setattr(chains, "_create_analyst_agent", lambda llm, tools, scope: FakeAgent())
 

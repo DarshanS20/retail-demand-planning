@@ -1,9 +1,0 @@
-priority_score:
-  primary_metric: calibrated_90_upside_value_exposure_h4
-  tie_breakers:
-    - calibrated_95_upside_value_exposure_h4
-    - q50_value_h4
-review_flags:
-  calibrated_value_exposure_quantile: 0.90
-  calibrated_unit_exposure_quantile: 0.90
-  include_intermittent_demand_flag: true

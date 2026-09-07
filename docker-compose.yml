@@ -65,6 +65,7 @@ services:
     restart: unless-stopped
     environment:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      OLLAMA_GUARD_MODEL: ${OLLAMA_GUARD_MODEL:-qwen2.5:1.5b}
       OLLAMA_FLASH_ATTENTION: "1"
       OLLAMA_KV_CACHE_TYPE: q8_0
     ports:
@@ -113,6 +114,7 @@ services:
       MLFLOW_TRACKING_URI: http://mlflow:5000
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      OLLAMA_GUARD_MODEL: ${OLLAMA_GUARD_MODEL:-qwen2.5:1.5b}
       OLLAMA_ENABLED: "true"
       LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2:-false}
       LANGCHAIN_PROJECT: ${LANGCHAIN_PROJECT:-demand-risk-analyst}

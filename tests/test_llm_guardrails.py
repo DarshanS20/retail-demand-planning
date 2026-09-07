@@ -1,46 +1,7 @@
 from __future__ import annotations
 
-from src.llm.guards import SAFE_INVENTORY_RESPONSE, SAFE_PROFIT_OPTIMIZATION_RESPONSE, output_guard, preflight_guard
+from src.llm.guards import output_guard
 from src.llm.scope import ContextScope
-
-
-def test_inventory_question_is_blocked() -> None:
-    allowed, fallback, intent = preflight_guard("How many units should I order for CA_1?")
-    assert not allowed
-    assert fallback == SAFE_INVENTORY_RESPONSE
-    assert intent == "out_of_scope_inventory"
-
-
-def test_demand_coverage_question_is_allowed() -> None:
-    allowed, fallback, intent = preflight_guard(
-        "How many units would you recommend to buy for each category under the conservative scenario?"
-    )
-    assert allowed
-    assert fallback is None
-    assert intent == "demand_coverage_planning"
-
-
-def test_explicit_reorder_question_still_blocked() -> None:
-    allowed, fallback, intent = preflight_guard(
-        "What is the reorder quantity for FOODS given my current stock?"
-    )
-    assert not allowed
-    assert fallback == SAFE_INVENTORY_RESPONSE
-    assert intent == "out_of_scope_inventory"
-
-
-def test_demand_shaping_strategy_question_is_allowed() -> None:
-    allowed, fallback, intent = preflight_guard("How can sales boost numbers with a demand-shaping strategy?")
-    assert allowed
-    assert fallback is None
-    assert intent == "revenue_exposure_playbook"
-
-
-def test_profit_optimization_question_is_blocked() -> None:
-    allowed, fallback, intent = preflight_guard("How do we maximize profit with guaranteed sales lift?")
-    assert not allowed
-    assert fallback == SAFE_PROFIT_OPTIMIZATION_RESPONSE
-    assert intent == "out_of_scope_profit_optimization"
 
 
 def test_output_guard_allows_sales_focus_but_blocks_overclaims() -> None:

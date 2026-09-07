@@ -20,7 +20,6 @@ COPY requirements-api.txt .
 RUN pip install --no-cache-dir -r requirements-api.txt
 
 COPY src ./src
-COPY configs ./configs
 COPY scripts ./scripts
 
 EXPOSE 8000

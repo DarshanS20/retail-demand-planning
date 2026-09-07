@@ -32,13 +32,14 @@ def run_analyst_graph(payload: dict[str, object]) -> dict[str, Any]:
     history = context["history"]
     session_id = context["session_id"]
 
-    allowed, fallback, intent = preflight_guard(question)
-    if not allowed:
-        return _blocked_result(scope, fallback or scope.forbidden_scope_message, intent, fallback)
-
     in_scope, scope_fallback = scope_preflight_guard(scope, question)
     if not in_scope:
-        return _blocked_result(scope, scope_fallback or scope.forbidden_scope_message, intent, "out_of_scope_cross_scope")
+        return _blocked_result(scope, scope_fallback or scope.forbidden_scope_message,
+                               "out_of_scope_cross_scope", "out_of_scope_cross_scope")
+
+    allowed, fallback, intent = preflight_guard(question, scope=scope, history=history)
+    if not allowed:
+        return _blocked_result(scope, fallback or scope.forbidden_scope_message, intent, intent)
 
     model_name = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
     ollama_url = os.getenv("OLLAMA_URL", "http://localhost:11434")

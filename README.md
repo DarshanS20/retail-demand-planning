@@ -178,3 +178,34 @@ Validate the Compose configuration:
 bash docker compose config 
 
 GitHub Actions runs a Docker Compose smoke test with docker-compose.ci.yml. That CI stack hydrates Git LFS artifacts, loads Postgres, starts MLflow, API, and dashboard, and skips the expensive Ollama model pull.
+### Prompt guard model
+
+Prompt classification uses a separate Ollama model (`OLLAMA_GUARD_MODEL`, default
+`qwen2.5:1.5b`); the analyst continues to use `OLLAMA_MODEL` (`qwen2.5:7b`).
+A compact policy replaces the keyword intent classifier. The guard receives the
+question, normalized conversation history, and active scope, and returns one
+validated JSON intent with no tool access. Scope enforcement and deterministic
+answer checks remain in place.
+
+Docker Compose pulls both models before marking Ollama ready. For a host-run
+Ollama service, pull the guard model before starting the API:
+
+```bash
+ollama pull qwen2.5:1.5b
+```
+
+Override `OLLAMA_GUARD_MODEL` in `.env` for Compose or export it for a host-run API.
+Guard calls have a 30-second read timeout and a 64-token output limit. Missing
+models, failed requests, invalid decisions, and inputs exceeding the 6,000-byte
+serialized context budget block the request before analyst/tool execution;
+shorten the conversation if it exceeds that budget. There is no permissive fallback.
+
+This reduces classification code and uses a smaller model than the analyst, but
+adds an inference call compared with regex checks. Latency and memory usage depend
+on hardware and whether both models can remain loaded. The model's semantic
+accuracy must be evaluated; a valid JSON response alone does not establish it.
+Run the optional live regression cases against your selected guard model:
+
+```bash
+RUN_GUARD_EVAL=1 python3 -m pytest -q tests/test_prompt_guard.py -k live
+```

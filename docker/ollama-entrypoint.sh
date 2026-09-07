@@ -21,6 +21,11 @@ done
 
 echo "Ensuring Ollama model is available: $model"
 OLLAMA_HOST=127.0.0.1:11434 ollama pull "$model"
+guard_model="${OLLAMA_GUARD_MODEL:-qwen2.5:1.5b}"
+if [ "$guard_model" != "$model" ]; then
+    echo "Ensuring prompt guard model is available: $guard_model"
+    OLLAMA_HOST=127.0.0.1:11434 ollama pull "$guard_model"
+fi
 touch /tmp/ollama-ready
 
 wait "$server_pid"

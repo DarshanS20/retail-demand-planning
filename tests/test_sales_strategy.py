@@ -1,22 +1,7 @@
 from __future__ import annotations
 
-from src.llm.intent import classify_intent
 from src.llm.scope import ContextScope
 from src.llm.strategy import ALLOWED_ACTION_LABELS, build_revenue_exposure_playbook
-
-
-def test_revenue_exposure_playbook_intent_examples() -> None:
-    assert classify_intent("How can sales boost numbers based on these results?") == "revenue_exposure_playbook"
-    assert classify_intent("How do we improve revenue?") == "revenue_exposure_playbook"
-    assert classify_intent("What scenario should we run?") == "revenue_exposure_playbook"
-    assert classify_intent("Only food?") == "revenue_exposure_playbook"
-    assert classify_intent("What about other categories?") == "revenue_exposure_playbook"
-    assert classify_intent("What scenario should we run in order to improve revenue?") == "revenue_exposure_playbook"
-    assert classify_intent("So how would you suggest restocking items?") == "revenue_exposure_playbook"
-    assert classify_intent("What other categories would you recommend to stock up for over 4 weeks?") == "revenue_exposure_playbook"
-    assert classify_intent("I need maximum revenue and a bunch of scenarios") == "revenue_exposure_playbook"
-    assert classify_intent("Okay do some revenue optimization or sales strategy") == "revenue_exposure_playbook"
-    assert classify_intent("What else can be done using LLM to improve it?") == "revenue_exposure_playbook"
 
 
 def test_playbook_returns_expected_scenarios_and_schema() -> None:

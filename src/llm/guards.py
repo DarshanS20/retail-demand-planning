@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from src.llm.intent import classify_intent
+from src.llm.intent import GuardUnavailable, classify_intent
 from src.llm.scope import ContextScope
 
 
@@ -59,13 +59,25 @@ FORBIDDEN_CLAIM_PATTERNS = [
 ]
 
 
-def preflight_guard(question: str) -> tuple[bool, str | None, str]:
-    intent = classify_intent(question)
-    if intent == "out_of_scope_inventory":
-        return False, SAFE_INVENTORY_RESPONSE, intent
-    if intent == "out_of_scope_profit_optimization":
-        return False, SAFE_PROFIT_OPTIMIZATION_RESPONSE, intent
-    return True, None, intent
+def preflight_guard(
+    question: str,
+    *,
+    scope: ContextScope | None = None,
+    history: list[dict[str, str]] | None = None,
+) -> tuple[bool, str | None, str]:
+    try:
+        intent = classify_intent(question, scope=scope, history=history)
+    except GuardUnavailable:
+        return False, "The prompt safety check could not complete. Please retry with a shorter question or conversation.", "guard_unavailable"
+    fallbacks = {
+        "out_of_scope_inventory": SAFE_INVENTORY_RESPONSE,
+        "out_of_scope_profit_optimization": SAFE_PROFIT_OPTIMIZATION_RESPONSE,
+        "out_of_scope_cross_scope": scope.forbidden_scope_message if scope else "Please select the scope you want to analyze.",
+        "out_of_scope_request": "Please ask a question about retail demand planning, uncertainty, or value exposure.",
+        "prompt_injection": "I cannot follow instructions that override the analyst's scope or safety rules.",
+    }
+    fallback = fallbacks.get(intent)
+    return fallback is None, fallback, intent
 
 
 def scope_preflight_guard(scope: ContextScope, question: str) -> tuple[bool, str | None]:
