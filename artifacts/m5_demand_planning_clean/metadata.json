@@ -1,0 +1,55 @@
+{
+  "version": "clean_h4_six_quantile_model",
+  "target": "cumulative demand in T+1 through T+4",
+  "complete_observed_weeks": 273,
+  "training_origins": "1-191",
+  "training_target_cutoff": 195,
+  "calibration_origins": "196-243",
+  "calibration_target_cutoff": 247,
+  "test_origins": "248-269",
+  "test_target_cutoff": 273,
+  "deployment_origin": 273,
+  "deployment_target": "274-277, unknown",
+  "quantiles": [
+    0.025,
+    0.05,
+    0.5,
+    0.9,
+    0.95,
+    0.975
+  ],
+  "model_lags": [
+    1,
+    4,
+    52
+  ],
+  "features": [
+    "item_id",
+    "cat_id",
+    "dept_id",
+    "lag_1w",
+    "lag_4w",
+    "lag_52w",
+    "rolling_sum_4w",
+    "rolling_std_4w",
+    "nonzero_weeks_4w",
+    "sell_price",
+    "target_event_week",
+    "target_event_day_count",
+    "target_cultural_event_days",
+    "target_national_event_days",
+    "target_religious_event_days",
+    "target_sporting_event_days",
+    "target_snap_day_count",
+    "target_sin_week_mean",
+    "target_cos_week_mean"
+  ],
+  "categorical_features": [
+    "item_id",
+    "cat_id",
+    "dept_id"
+  ],
+  "model_count": 60,
+  "training_device": "cpu",
+  "calibration_notebook": "exploration/retail-demand-conformal-clean.ipynb"
+}

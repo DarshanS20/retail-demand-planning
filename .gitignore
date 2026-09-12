@@ -17,10 +17,10 @@ data/processed/
 /tmp/
 /plots/
 /.pytest_cache/
-/artifacts/__results___files/
-/artifacts/m5_demand_planning_nbeats_store/
-/artifacts/m5_demand_planningv1/
-/artifacts/results/
+/artifacts/*
+!/artifacts/m5_demand_planning_clean/
+/ArtifactsUpdated/
 /practise
-exploration/data.ipynb
-exploration/06_failure_analysis_by_segment.ipynb
+/exploration/*.ipynb
+!/exploration/retail-demand-clean.ipynb
+!/exploration/retail-demand-conformal-clean.ipynb
