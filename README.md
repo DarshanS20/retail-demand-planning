@@ -9,9 +9,8 @@ The central claim is deliberately practical: this is a reliable demand-risk revi
 ## What This Project Does
 
 - Forecasts cumulative item-store unit demand for the next four weeks (T+1 through T+4).
-- Trains store-level LightGBM quantile models for typical, high-demand, and stress demand scenarios.
-- Applies store-level conformal calibration to improve empirical marginal interval coverage on a temporally held-out test block.
-- Audits coverage across demand segments, intermittency regimes, stores, categories, and item-store series to identify where uncertainty remains less reliable.
+- Trains six store-level LightGBM quantile models per store for central forecasts and 90%/95% uncertainty intervals.
+- Applies store-category conformal calibration, with store-level fallback, on a temporally held-out calibration block.
 - Converts calibrated upside uncertainty into value exposure using the selling price available at the forecast origin.
 - Serves portfolio, store, category, and item-store views through a Streamlit dashboard and FastAPI API.
 - Runs a local qwen2.5:7b model through Ollama for page-aware planning explanations.
@@ -25,59 +24,48 @@ The system is designed for risk-aware human review. It helps planners identify w
 | --- | --- |
 | Forecast target | Cumulative demand over the next four weekly periods |
 | Forecast grain | Item-store origin rows |
-| Core models | 10 stores x 1 horizon x 4 quantiles = 40 LightGBM quantile models |
-| Core quantiles | q05, q50, q90, q95 |
-| 95% boundary models | 10 stores x 1 horizon x 2 quantiles = 20 additional q025 and q975 models |
-| Train split | Forecast-origin Weeks 1-195 |
-| Calibration split | Forecast-origin Weeks 196-247 |
-| Holdout test split | Forecast-origin Weeks 248-269 |
+| Core models | 10 stores x 1 horizon x 6 quantiles = 60 LightGBM quantile models |
+| Quantiles | q025, q05, q50, q90, q95, q975 |
+| Train split | Forecast origins 1-191; labels end by Week 195 |
+| Calibration split | Forecast origins 196-243; labels end by Week 247 |
+| Holdout test split | Forecast origins 248-269; labels end by Week 273 |
 | Deployment origin | Week 273, predicting Weeks 274-277 |
-| Benchmark | Same-week-last-year seasonal naive forecast scaled to four weeks |
+| Training device | CPU |
 
-The main feature set includes lagged demand, rolling demand behavior, intermittent-demand indicators, selling price, price change, calendar seasonality, and event flags. Split boundaries are based on forecast origin to prevent calibration and test origins from being used for model fitting.
+The compact history feature set is `lag_1w`, `lag_4w`, `lag_52w`, `rolling_sum_4w`, `rolling_std_4w`, and `nonzero_weeks_4w`. The model also uses item/category/department identifiers, forecast-origin selling price, and known event, SNAP, and calendar conditions over T+1 through T+4. Missing early lag values are retained and handled natively by LightGBM, so the first year is not discarded merely to warm up `lag_52w`.
 
 ## Performance Highlights
 
-The checked-in holdout evaluation contains 670,780 item-store-origin rows. Compared with the seasonal naive benchmark, the LightGBM quantile models materially reduce pinball loss:
+The checked-in holdout evaluation contains 670,780 item-store-origin rows. The clean LightGBM model improves every shared quantile over the previous implementation on exactly the same held-out rows:
 
-| Quantile | Seasonal naive pinball loss | LightGBM pinball loss | Improvement |
+| Quantile | Previous model | Clean model | Improvement |
 | --- | ---: | ---: | ---: |
-| q50 | 11.1300 | 6.0952 | 45.24% |
-| q90 | 6.4579 | 3.5299 | 45.34% |
-| q95 | 4.7884 | 2.4097 | 49.68% |
+| q05 | 1.4828 | 1.4023 | 5.43% |
+| q50 | 6.0951 | 5.5131 | 9.55% |
+| q90 | 3.5257 | 3.1351 | 11.08% |
+| q95 | 2.3527 | 2.0401 | 13.29% |
 
 ### Before And After Calibration
 
-Conformalized quantile regression (CQR) improves empirical marginal coverage by widening intervals selectively at store level. The resulting intervals land close to their intended coverage on the temporally held-out test block:
+Conformalized quantile regression (CQR) estimates corrections from calibration origins 196-243 only. Corrections are fitted by store-category, with store fallback when a group lacks enough rows, and are then audited once on the untouched test block:
 
 | Interval | Raw coverage | Calibrated coverage | Raw coverage gap | Calibrated coverage gap | Raw width | Calibrated width |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Nominal 90% interval | 81.89% | 89.42% | 8.11 pp | 0.58 pp | 44.94 | 47.83 |
-| Nominal 95% interval | 88.13% | 94.53% | 6.87 pp | 0.47 pp | 57.52 | 61.64 |
+| Nominal 90% interval | 84.42% | 89.80% | 5.58 pp | 0.20 pp | 43.76 | 45.62 |
+| Nominal 95% interval | 91.77% | 94.85% | 3.23 pp | 0.15 pp | 56.32 | 58.43 |
 
-The 90% interval width increases by 6.45%; the 95% interval width increases by 7.18%. These figures are holdout diagnostics under a time-ordered split, not universal finite-sample guarantees. Since retail demand is non-stationary and item-level behavior is heterogeneous, the project also reports conditional diagnostics by segment.
+The 90% interval width increases by 4.26%; the 95% interval width increases by 3.75%. The corresponding interval scores improve from 68.85 to 68.26 and from 84.40 to 83.46, respectively, so the coverage gains are not explained by width alone. These are holdout diagnostics under a time-ordered split, not SKU-level guarantees.
 
 The source artifacts are committed in:
 
-- artifacts/m5_demand_planning/benchmark_comparison.csv
-- artifacts/m5_demand_planning/cqr_interval_summary.csv
-- artifacts/q95/m5_demand_planning_cqr95/cqr95_interval_summary.csv
+- `artifacts/m5_demand_planning_clean/metadata.json`
+- `artifacts/m5_demand_planning_clean/raw_interval_summary.csv`
+- `artifacts/m5_demand_planning_clean/cqr_interval_summary.csv`
+- `artifacts/m5_demand_planning_clean/cqr_interval_summary_by_category.csv`
 
 ### Failure Analysis
 
-Aggregate coverage can hide segment-level differences. A dedicated failure-analysis notebook evaluates coverage by business segment, demand regime, intermittency, store, category, and individual item-store series.
-
-| Segment | Calibrated 90% upper miss rate | Calibrated 95% upper miss rate |
-| --- | ---: | ---: |
-| Fast movers | 6.8% | 3.8% |
-| Slow movers | 8.3% | 5.1% |
-| High-value sparse items | 15.8% | 10.9% |
-
-The analysis shows that calibrated intervals work well for common demand regimes such as fast movers and most slow movers, while high-value sparse items remain harder to cover due to bursty demand and limited segment-level calibration evidence.
-
-This indicates that store-level CQR is useful as a stable marginal calibration layer, but it does not fully solve conditional undercoverage for bursty sparse items. Those items are therefore treated as higher-risk review candidates rather than automatically trusted forecasts.
-
-The failure-analysis notebook is exploration/06_failure_analysis_by_segment.ipynb.
+Failure analysis is intentionally kept separate from the two tracked implementation notebooks. The current holdout audit shows that the remaining errors are concentrated in zero-demand transitions, unusually large demand bursts, and stockout/restart-like sequences. A dedicated clean-model failure-analysis notebook can be committed independently without adding diagnostic logic to model training or calibration.
 
 ## What This Project Does Not Claim
 
@@ -96,11 +84,11 @@ This project does not claim guaranteed SKU-level coverage, stockout probability 
 
 Large generated artifacts are tracked with Git LFS. Before the first Compose run from a fresh clone, fetch them on the host:
 
-bash git lfs install git lfs pull 
+bash git lfs install git lfs pull
 
 Then start the stack from the repo root:
 
-bash docker compose up --build -d 
+bash docker compose up --build -d
 
 This builds and starts the complete stack:
 
@@ -117,11 +105,11 @@ On the first launch, Ollama downloads qwen2.5:7b into a persistent Docker volume
 
 Track startup progress:
 
-bash docker compose ps docker compose logs -f api dashboard 
+bash docker compose ps docker compose logs -f api dashboard
 
 Stop the application:
 
-bash docker compose down 
+bash docker compose down
 
 ### Docker Packaging Notes
 
@@ -131,7 +119,7 @@ Generated model artifacts remain mounted read-only from ./artifacts. This avoids
 
 Useful maintenance commands:
 
-bash # Force-reload Postgres after regenerating artifacts docker compose run --rm artifact_loader python scripts/bootstrap_local_db.py --force --with-mlflow  # Override the LLM model (defaults to qwen2.5:7b) OLLAMA_MODEL=qwen2.5:7b docker compose up --build -d 
+bash # Force-reload Postgres after regenerating artifacts docker compose run --rm artifact_loader python scripts/bootstrap_local_db.py --force --with-mlflow  # Override the LLM model (defaults to qwen2.5:7b) OLLAMA_MODEL=qwen2.5:7b docker compose up --build -d
 
 ## Dashboard Experience
 
@@ -147,7 +135,7 @@ The LLM analyst is scoped to the active page and filters. It can explain support
 
 Once the stack is running, the most useful endpoints are:
 
-text GET  /health GET  /forecast/snapshot GET  /risk/review-queue GET  /calibration/summary GET  /models/registry POST /analyst/query POST /analyst/explain-row GET  /analyst/audit 
+text GET  /health GET  /forecast/snapshot GET  /risk/review-queue GET  /calibration/summary GET  /models/registry POST /analyst/query POST /analyst/explain-row GET  /analyst/audit
 
 Full interactive documentation is available at http://localhost:8000/docs.
 
@@ -155,27 +143,27 @@ Full interactive documentation is available at http://localhost:8000/docs.
 
 The lightest development path runs the dashboard directly from generated CSV artifacts:
 
-bash make local-dashboard 
+bash make local-dashboard
 
 For local API and LLM development without Docker:
 
-bash conda activate demand-risk python3 --version  # should be Python 3.11.x python3 -m pip install -r requirements-api.txt -r requirements-dashboard.txt ollama serve make local-app 
+bash conda activate demand-risk python3 --version  # should be Python 3.11.x python3 -m pip install -r requirements-artifacts.txt -r requirements-dashboard.txt ollama serve make local-app
 
 The detailed local setup steps are documented in LOCAL_RUNBOOK.md.
 
 ## Repository Guide
 
-text dashboard/                 Streamlit views and analyst interface src/api/                   FastAPI routes and schemas src/artifacts/             Artifact validation and dashboard adapters src/data/                  Weekly data and feature construction src/llm/                   Analyst prompts, tools, guards, and audit helpers src/risk/                  Calibrated value-exposure logic and review queue src/serving/               PostgreSQL repositories and artifact loading src/tracking/              MLflow integration exploration/               Modeling and calibration notebooks artifacts/                 Serialized models, predictions, and evaluation outputs docker/                    Service-specific Dockerfiles tests/                     Serving, calibration, guardrail, and analyst tests 
+text dashboard/                 Streamlit views and analyst interface src/api/                   FastAPI routes and schemas src/artifacts/             Artifact validation and dashboard adapters src/data/                  Weekly data and feature construction src/llm/                   Analyst prompts, tools, guards, and audit helpers src/risk/                  Calibrated value-exposure logic and review queue src/serving/               PostgreSQL repositories and artifact loading src/tracking/              MLflow integration exploration/               Modeling and calibration notebooks artifacts/                 Serialized models, predictions, and evaluation outputs docker/                    Service-specific Dockerfiles tests/                     Serving, calibration, guardrail, and analyst tests
 
 ## Verification
 
 Run the Python test suite:
 
-bash make local-test 
+bash make local-test
 
 Validate the Compose configuration:
 
-bash docker compose config 
+bash docker compose config
 
 GitHub Actions runs a Docker Compose smoke test with docker-compose.ci.yml. That CI stack hydrates Git LFS artifacts, loads Postgres, starts MLflow, API, and dashboard, and skips the expensive Ollama model pull.
 ### Prompt guard model
@@ -209,3 +197,23 @@ Run the optional live regression cases against your selected guard model:
 ```bash
 RUN_GUARD_EVAL=1 python3 -m pytest -q tests/test_prompt_guard.py -k live
 ```
+
+### Backend dependency and response contracts
+
+Use Python 3.11 or newer. `requirements-api.txt` installs the serving API and LLM
+runtime. `requirements-artifacts.txt` includes that runtime plus artifact generation,
+model inference, and MLflow import dependencies. Local commands that bootstrap the
+database (`make local-api`, `make local-app`, `make local-load`) should use the
+artifact requirements. Docker builds `api` and `artifacts` separately; the
+`artifact_loader` service uses the latter.
+
+LLM tools reuse successful results within a single analyst request, including
+forecast context and playbook inputs shared by planning advice. Returned values
+are copied so callers cannot mutate the cache; failed calls can be retried. The
+planning packet returns derived advice, while the full scenarios remain available
+through `get_revenue_exposure_playbook`.
+
+Analyst responses must provide a validated `structured_response` or a normalized
+`AnalystAnswer` tool call. Free text, embedded/fenced JSON, and raw provider tool
+metadata are no longer treated as completed answers; missing structured output
+returns the existing analyst-unavailable error.
