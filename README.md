@@ -84,11 +84,16 @@ This project does not claim guaranteed SKU-level coverage, stockout probability 
 
 Large generated artifacts are tracked with Git LFS. Before the first Compose run from a fresh clone, fetch them on the host:
 
-bash git lfs install git lfs pull
+```bash
+git lfs install
+git lfs pull
+```
 
 Then start the stack from the repo root:
 
-bash docker compose up --build -d
+```bash
+docker compose up --build -d
+```
 
 This builds and starts the complete stack:
 
@@ -103,24 +108,6 @@ This builds and starts the complete stack:
 
 On the first launch, Ollama downloads qwen2.5:7b into a persistent Docker volume and the artifact loader hydrates PostgreSQL. Later launches reuse the model volume and skip the database import when serving rows are already present.
 
-Track startup progress:
-
-bash docker compose ps docker compose logs -f api dashboard
-
-Stop the application:
-
-bash docker compose down
-
-### Docker Packaging Notes
-
-Docker Compose is the only supported product entry point because the application contains several cooperating services. The Compose file lives at the repo root in docker-compose.yml, so docker compose up works with no extra flags. Do not run the root Dockerfile directly with docker build / docker run; Compose uses that file only as a set of named build targets for api, dashboard, mlflow, and ollama.
-
-Generated model artifacts remain mounted read-only from ./artifacts. This avoids copying several gigabytes of immutable outputs into each application image and keeps rebuilds fast.
-
-Useful maintenance commands:
-
-bash # Force-reload Postgres after regenerating artifacts docker compose run --rm artifact_loader python scripts/bootstrap_local_db.py --force --with-mlflow  # Override the LLM model (defaults to qwen2.5:7b) OLLAMA_MODEL=qwen2.5:7b docker compose up --build -d
-
 ## Dashboard Experience
 
 The dashboard contains three planner workflows:
@@ -130,90 +117,3 @@ The dashboard contains three planner workflows:
 - SKU / Item-Store View: demand history, scenario forecasts, calibrated uncertainty, and row-level explanation.
 
 The LLM analyst is scoped to the active page and filters. It can explain supported demand-risk metrics through predefined tools, while guardrails block unsupported replenishment, stockout, profit/loss, and week-by-week claims inside the cumulative four-week target.
-
-## API Highlights
-
-Once the stack is running, the most useful endpoints are:
-
-text GET  /health GET  /forecast/snapshot GET  /risk/review-queue GET  /calibration/summary GET  /models/registry POST /analyst/query POST /analyst/explain-row GET  /analyst/audit
-
-Full interactive documentation is available at http://localhost:8000/docs.
-
-## Local Development
-
-The lightest development path runs the dashboard directly from generated CSV artifacts:
-
-bash make local-dashboard
-
-For local API and LLM development without Docker:
-
-bash conda activate demand-risk python3 --version  # should be Python 3.11.x python3 -m pip install -r requirements-artifacts.txt -r requirements-dashboard.txt ollama serve make local-app
-
-The detailed local setup steps are documented in LOCAL_RUNBOOK.md.
-
-## Repository Guide
-
-text dashboard/                 Streamlit views and analyst interface src/api/                   FastAPI routes and schemas src/artifacts/             Artifact validation and dashboard adapters src/data/                  Weekly data and feature construction src/llm/                   Analyst prompts, tools, guards, and audit helpers src/risk/                  Calibrated value-exposure logic and review queue src/serving/               PostgreSQL repositories and artifact loading src/tracking/              MLflow integration exploration/               Modeling and calibration notebooks artifacts/                 Serialized models, predictions, and evaluation outputs docker/                    Service-specific Dockerfiles tests/                     Serving, calibration, guardrail, and analyst tests
-
-## Verification
-
-Run the Python test suite:
-
-bash make local-test
-
-Validate the Compose configuration:
-
-bash docker compose config
-
-GitHub Actions runs a Docker Compose smoke test with docker-compose.ci.yml. That CI stack hydrates Git LFS artifacts, loads Postgres, starts MLflow, API, and dashboard, and skips the expensive Ollama model pull.
-### Prompt guard model
-
-Prompt classification uses a separate Ollama model (`OLLAMA_GUARD_MODEL`, default
-`qwen2.5:1.5b`); the analyst continues to use `OLLAMA_MODEL` (`qwen2.5:7b`).
-A compact policy replaces the keyword intent classifier. The guard receives the
-question, normalized conversation history, and active scope, and returns one
-validated JSON intent with no tool access. Scope enforcement and deterministic
-answer checks remain in place.
-
-Docker Compose pulls both models before marking Ollama ready. For a host-run
-Ollama service, pull the guard model before starting the API:
-
-```bash
-ollama pull qwen2.5:1.5b
-```
-
-Override `OLLAMA_GUARD_MODEL` in `.env` for Compose or export it for a host-run API.
-Guard calls have a 30-second read timeout and a 64-token output limit. Missing
-models, failed requests, invalid decisions, and inputs exceeding the 6,000-byte
-serialized context budget block the request before analyst/tool execution;
-shorten the conversation if it exceeds that budget. There is no permissive fallback.
-
-This reduces classification code and uses a smaller model than the analyst, but
-adds an inference call compared with regex checks. Latency and memory usage depend
-on hardware and whether both models can remain loaded. The model's semantic
-accuracy must be evaluated; a valid JSON response alone does not establish it.
-Run the optional live regression cases against your selected guard model:
-
-```bash
-RUN_GUARD_EVAL=1 python3 -m pytest -q tests/test_prompt_guard.py -k live
-```
-
-### Backend dependency and response contracts
-
-Use Python 3.11 or newer. `requirements-api.txt` installs the serving API and LLM
-runtime. `requirements-artifacts.txt` includes that runtime plus artifact generation,
-model inference, and MLflow import dependencies. Local commands that bootstrap the
-database (`make local-api`, `make local-app`, `make local-load`) should use the
-artifact requirements. Docker builds `api` and `artifacts` separately; the
-`artifact_loader` service uses the latter.
-
-LLM tools reuse successful results within a single analyst request, including
-forecast context and playbook inputs shared by planning advice. Returned values
-are copied so callers cannot mutate the cache; failed calls can be retried. The
-planning packet returns derived advice, while the full scenarios remain available
-through `get_revenue_exposure_playbook`.
-
-Analyst responses must provide a validated `structured_response` or a normalized
-`AnalystAnswer` tool call. Free text, embedded/fenced JSON, and raw provider tool
-metadata are no longer treated as completed answers; missing structured output
-returns the existing analyst-unavailable error.
