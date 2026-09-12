@@ -1,10 +1,6 @@
 # Demand Risk Analyst
 
-An end-to-end probabilistic retail demand planning application built on the Walmart M5 dataset. The project turns calibrated four-week demand forecasts into a planner-facing review queue, exposes the results through a FastAPI serving layer, and adds a locally hosted LLM analyst with constrained retrieval tools.
-
-The portfolio focus is not only model training. This repository demonstrates the full path from feature engineering and time-aware evaluation to uncertainty calibration, value-aware prioritization, artifact serving, observability, and containerized delivery.
-
-The central claim is deliberately practical: this is a reliable demand-risk review system, not a perfect demand oracle or automatic inventory optimizer.
+An end-to-end probabilistic demand-planning system built on the Walmart M5 dataset. It combines leakage-safe feature engineering, store-level LightGBM quantile forecasting, conformal uncertainty calibration, value-based risk prioritization, and a planner-facing application served through FastAPI and Streamlit.
 
 ## What This Project Does
 
@@ -16,7 +12,7 @@ The central claim is deliberately practical: this is a reliable demand-risk revi
 - Runs a local qwen2.5:7b model through Ollama for page-aware planning explanations.
 - Logs model artifacts and lineage to MLflow and audit events to PostgreSQL.
 
-The system is designed for risk-aware human review. It helps planners identify where uncertainty and monetary exposure are highest, while explicitly surfacing segments where model forecasts should be treated cautiously.
+The system supports risk-aware human review by identifying the item-store forecasts with the greatest uncertainty and potential monetary exposure.
 
 ## Model Design
 
@@ -34,27 +30,16 @@ The system is designed for risk-aware human review. It helps planners identify w
 
 The compact history feature set is `lag_1w`, `lag_4w`, `lag_52w`, `rolling_sum_4w`, `rolling_std_4w`, and `nonzero_weeks_4w`. The model also uses item/category/department identifiers, forecast-origin selling price, and known event, SNAP, and calendar conditions over T+1 through T+4. Missing early lag values are retained and handled natively by LightGBM, so the first year is not discarded merely to warm up `lag_52w`.
 
-## Performance Highlights
+## Held-Out Evaluation
 
-The checked-in holdout evaluation contains 670,780 item-store-origin rows. The clean LightGBM model improves every shared quantile over the previous implementation on exactly the same held-out rows:
-
-| Quantile | Previous model | Clean model | Improvement |
-| --- | ---: | ---: | ---: |
-| q05 | 1.4828 | 1.4023 | 5.43% |
-| q50 | 6.0951 | 5.5131 | 9.55% |
-| q90 | 3.5257 | 3.1351 | 11.08% |
-| q95 | 2.3527 | 2.0401 | 13.29% |
-
-### Before And After Calibration
-
-Conformalized quantile regression (CQR) estimates corrections from calibration origins 196-243 only. Corrections are fitted by store-category, with store fallback when a group lacks enough rows, and are then audited once on the untouched test block:
+The final evaluation contains 670,780 item-store-origin rows from forecast origins 248-269. Conformalized quantile regression (CQR) estimates corrections from calibration origins 196-243 only. Corrections are fitted by store-category, with store fallback when a group lacks sufficient data, and are evaluated once on the untouched test block.
 
 | Interval | Raw coverage | Calibrated coverage | Raw coverage gap | Calibrated coverage gap | Raw width | Calibrated width |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Nominal 90% interval | 84.42% | 89.80% | 5.58 pp | 0.20 pp | 43.76 | 45.62 |
 | Nominal 95% interval | 91.77% | 94.85% | 3.23 pp | 0.15 pp | 56.32 | 58.43 |
 
-The 90% interval width increases by 4.26%; the 95% interval width increases by 3.75%. The corresponding interval scores improve from 68.85 to 68.26 and from 84.40 to 83.46, respectively, so the coverage gains are not explained by width alone. These are holdout diagnostics under a time-ordered split, not SKU-level guarantees.
+Calibration brings both intervals close to their nominal coverage. The 90% interval width increases by 4.26% while its interval score improves from 68.85 to 68.26. The 95% interval width increases by 3.75% while its interval score improves from 84.40 to 83.46. Lower interval scores indicate a better balance between coverage and interval width.
 
 The source artifacts are committed in:
 
@@ -63,13 +48,9 @@ The source artifacts are committed in:
 - `artifacts/m5_demand_planning_clean/cqr_interval_summary.csv`
 - `artifacts/m5_demand_planning_clean/cqr_interval_summary_by_category.csv`
 
-### Failure Analysis
+## Scope and Limitations
 
-Failure analysis is intentionally kept separate from the two tracked implementation notebooks. The current holdout audit shows that the remaining errors are concentrated in zero-demand transitions, unusually large demand bursts, and stockout/restart-like sequences. A dedicated clean-model failure-analysis notebook can be committed independently without adding diagnostic logic to model training or calibration.
-
-## What This Project Does Not Claim
-
-This project does not claim guaranteed SKU-level coverage, stockout probability estimation, profit/loss optimization, or automatic replenishment decisions. The conformal calibration is evaluated empirically on a temporally held-out block and should be interpreted as marginal coverage over item-store-origin rows, not as a guarantee for every item, segment, or future demand regime.
+The forecasts estimate cumulative unit demand rather than inventory requirements or replenishment quantities. Conformal coverage is measured marginally across held-out item-store-origin rows and does not guarantee coverage for every SKU or future demand regime. Stockout probability and latent lost demand are outside the model scope because M5 does not provide inventory-availability observations.
 
 ## Run The Full Application With Docker
 
