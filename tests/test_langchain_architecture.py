@@ -8,7 +8,7 @@ from src.llm import chains
 from src.llm import tools as llm_tools
 from src.llm.output_schemas import AnalystAnswer
 from src.llm.scope import ContextScope
-from src.llm.tools import allowed_tool_names, scoped_langchain_tools
+from src.llm.tools import allowed_tool_names, scoped_langchain_tools, scoped_tool_functions
 
 
 def test_llm_folder_has_explicit_langchain_modules() -> None:
@@ -45,7 +45,9 @@ def test_output_schema_only_exposes_agent_answer_contract() -> None:
 
 
 def test_prompt_names_playbook_and_product_hierarchy_plainly() -> None:
-    source = Path("src/llm/prompts.py").read_text()
+    from src.llm.prompts import SYSTEM_ANALYST_PROMPT
+
+    source = SYSTEM_ANALYST_PROMPT
     assert "Call it \"the revenue exposure playbook\", not \"the retrieved playbook\"" in source
     assert "\"category\" means top-level product category only: FOODS, HOUSEHOLD, or HOBBIES" in source
     assert "FOODS_3_120-style IDs as items, not categories" in source
@@ -242,10 +244,81 @@ def test_structured_answer_accepts_langchain_tool_call_shape() -> None:
     assert answer.numbers_used == ["sum_q50_value_h4"]
 
 
-def test_structured_answer_wraps_plain_model_text() -> None:
-    message = SimpleNamespace(content="Demand risk is elevated in the current planning snapshot.")
+def test_structured_answer_rejects_unstructured_content() -> None:
+    import pytest
 
-    answer = chains._structured_answer({"messages": [message]})
+    for text in ["Demand risk is elevated.", '{"answer":"unvalidated"}', '```json\n{"answer":"unvalidated"}\n```']:
+        with pytest.raises(chains.LangChainUnavailable, match="did not return a structured"):
+            chains._structured_answer({"messages": [SimpleNamespace(content=text)]})
 
-    assert answer.answer == "Demand risk is elevated in the current planning snapshot."
-    assert answer.limitations
+
+def test_tool_registry_preserves_scope_binding_and_public_arguments(monkeypatch) -> None:
+    monkeypatch.setattr(llm_tools, "get_store_review_queue", lambda run, store, top_k: [{"store_id": store, "limit": top_k}])
+    ca = ContextScope.from_payload({"page": "store_view", "active_filters": {"store_id": "CA_1"}})
+    tx = ContextScope.from_payload({"page": "store_view", "active_filters": {"store_id": "TX_1"}})
+    ca_tools = scoped_langchain_tools(ca)
+    tx_tools = scoped_langchain_tools(tx)
+    for tool in ca_tools.values():
+        assert "scope" not in tool.args
+        assert "store_id" not in tool.args
+    queue = ca_tools["get_store_review_queue_scoped"]
+    assert queue.args["top_k"]["type"] == "integer"
+    assert queue.invoke({"top_k": 3})["records"] == [{"store_id": "CA_1", "limit": 3}]
+    assert tx_tools["get_store_review_queue_scoped"].invoke({})["records"][0]["store_id"] == "TX_1"
+
+
+def test_repair_uses_shared_policy_and_active_scope() -> None:
+    from src.llm.policy import ANSWER_POLICY
+    captured = []
+    class Model:
+        def invoke(self, prompt):
+            captured.append(prompt)
+            return SimpleNamespace(content="Repaired answer")
+    for page, filters, expected in [
+        ("planning_snapshot", {}, "across the portfolio"),
+        ("item_store_view", {"store_id": "CA_1", "item_id": "FOODS_1_001"}, "item FOODS_1_001 in store CA_1"),
+    ]:
+        scope = ContextScope.from_payload({"page": page, "active_filters": filters})
+        assert chains._repair_answer(Model(), "Original", "unsupported claim", scope) == "Repaired answer"
+        assert ANSWER_POLICY in captured[-1]
+        assert expected in captured[-1]
+
+
+def test_request_cache_reuses_composite_inputs_without_sharing_mutations(monkeypatch) -> None:
+    calls = []
+    def explanation(scope):
+        calls.append(scope.store_id)
+        return {"records": [{"value": 10}]}
+    monkeypatch.setattr(llm_tools, "get_contextual_demand_explanation_scoped", explanation)
+    monkeypatch.setattr(llm_tools, "get_revenue_exposure_playbook_scoped", lambda scope: {"scenarios": []})
+    monkeypatch.setattr(llm_tools, "_safe_history_context", lambda scope: {})
+    monkeypatch.setattr(llm_tools, "_calendar_context", lambda scope: {})
+    monkeypatch.setattr(llm_tools, "_future_advice", lambda *args: [])
+    scope = ContextScope.from_payload({"page": "store_view", "active_filters": {"store_id": "CA_1"}})
+    tools = scoped_tool_functions(scope)
+    packet = tools["get_planning_context_advice"]()
+    assert "revenue_exposure_playbook" not in packet
+    packet["forecast_context"][0]["value"] = 999
+    assert tools["get_contextual_demand_explanation"]()["records"][0]["value"] == 10
+    assert calls == ["CA_1"]
+    scoped_tool_functions(scope)["get_contextual_demand_explanation"]()
+    assert calls == ["CA_1", "CA_1"]
+
+
+def test_request_cache_distinguishes_arguments_and_retries_failures(monkeypatch) -> None:
+    import pytest
+    calls = []
+    def queue(run, store, top_k):
+        calls.append(top_k)
+        if len(calls) == 1:
+            raise RuntimeError("temporary database failure")
+        return [{"limit": top_k}]
+    monkeypatch.setattr(llm_tools, "get_store_review_queue", queue)
+    scope = ContextScope.from_payload({"page": "store_view", "active_filters": {"store_id": "CA_1"}})
+    tool = scoped_tool_functions(scope)["get_store_review_queue_scoped"]
+    with pytest.raises(RuntimeError):
+        tool()
+    assert tool()["records"] == [{"limit": 10}]
+    tool(top_k=10)
+    tool(3)
+    assert calls == [10, 10, 3]

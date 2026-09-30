@@ -82,7 +82,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: api
+      target: artifacts
     container_name: demand-risk-artifact-loader
     depends_on:
       postgres:

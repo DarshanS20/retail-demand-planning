@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from copy import deepcopy
+from functools import wraps
 from inspect import signature
 from typing import Any, Callable
 
@@ -144,18 +146,21 @@ def get_contextual_demand_explanation_scoped(scope: ContextScope) -> dict[str, A
     )
 
 
-def get_planning_context_advice_scoped(scope: ContextScope) -> dict[str, Any]:
-    forecast_context = get_contextual_demand_explanation_scoped(scope)
+def get_planning_context_advice_scoped(
+    scope: ContextScope, *, resolve: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    forecast_context = resolve("get_contextual_demand_explanation") if resolve else get_contextual_demand_explanation_scoped(scope)
     history_context = _safe_history_context(scope)
     calendar_context = _calendar_context(scope)
-    playbook = None if scope.scope_type == "model_trust" else get_revenue_exposure_playbook_scoped(scope)
+    playbook = None if scope.scope_type == "model_trust" else (
+        resolve("get_revenue_exposure_playbook") if resolve else get_revenue_exposure_playbook_scoped(scope)
+    )
     return {
         "scope": scope.as_dict(),
         "forecast_context": forecast_context.get("records", []),
         "history_context": history_context,
         "calendar_context": calendar_context,
         "future_advice": _future_advice(scope, forecast_context.get("records", []), history_context, calendar_context, playbook),
-        "revenue_exposure_playbook": playbook,
         "limitations": [
             "Advice is limited to forecast-backed review actions.",
             "Inventory, margin, promotion calendar, lead time, stock position, and elasticity data are not available.",
@@ -510,9 +515,27 @@ def scoped_tool_functions(scope: ContextScope) -> dict[str, Callable[..., dict[s
     def portfolio_review_queue(top_k: int = 10) -> dict[str, Any]:
         return _scoped_payload(scope, get_store_review_queue(scope.run_id, None, top_k))
 
+    # One cache per registry/analyst request; never shared between users or scopes.
+    cache: dict[tuple, dict[str, Any]] = {}
+
+    def resolve(name: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        function = functions[name]
+        bound = signature(function).bind(*args, **kwargs)
+        bound.apply_defaults()
+        key = (name, tuple(bound.arguments.items()))
+        if key not in cache:
+            cache[key] = function(*args, **kwargs)
+        return deepcopy(cache[key])
+
+    def cached(name: str) -> Callable[..., dict[str, Any]]:
+        @wraps(functions[name])
+        def invoke(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            return resolve(name, *args, **kwargs)
+        return _named_tool(name, invoke)
+
     functions = {
         "get_metric_definition": metric_definition,
-        "get_planning_context_advice": lambda: get_planning_context_advice_scoped(scope),
+        "get_planning_context_advice": lambda: get_planning_context_advice_scoped(scope, resolve=resolve),
         "get_contextual_demand_explanation": lambda: get_contextual_demand_explanation_scoped(scope),
         "get_revenue_exposure_playbook": lambda: get_revenue_exposure_playbook_scoped(scope),
         "get_demand_coverage": lambda: get_demand_coverage_scoped(scope),
@@ -525,7 +548,7 @@ def scoped_tool_functions(scope: ContextScope) -> dict[str, Callable[..., dict[s
         "get_category_summary": lambda: _scoped_payload(scope, get_category_summary(scope.run_id)),
         "get_store_review_queue": portfolio_review_queue,
     }
-    return {name: _named_tool(name, functions[name]) for name in allowed_tool_names(scope)}
+    return {name: cached(name) for name in allowed_tool_names(scope)}
 
 
 def scoped_langchain_tools(

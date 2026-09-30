@@ -45,7 +45,7 @@ conda create -n demand-risk python=3.11
 
 conda activate demand-risk
 python3 --version  # should be Python 3.11.x
-python3 -m pip install -r requirements-api.txt -r requirements-dashboard.txt
+python3 -m pip install -r requirements-artifacts.txt -r requirements-dashboard.txt
 
 brew install postgresql@16 ollama
 brew services start postgresql@16
